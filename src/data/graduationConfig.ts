@@ -27,7 +27,6 @@ export interface InfoCardItem {
 }
 
 export const GRADUATION_CONFIG = {
-  sealInitials: 'TT',
   graduateName: 'Trần Trọng Tấn',
   degree: 'Kỹ sư Kỹ thuật phần mềm',
   university: 'Đại học Công nghệ TP.HCM',

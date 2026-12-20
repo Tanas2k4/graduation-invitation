@@ -1,16 +1,46 @@
 import { GRADUATION_CONFIG } from '../data/graduationConfig';
-import { applyPaperGrain, drawCornerDots } from './canvas';
+import { applyPaperGrain, drawGuillocheBorder } from './canvas';
 
 export type CardVariant = 'invite' | 'raincheck';
 
 const CARD_W = 1080;
 const CARD_H = 1520;
 
+let cachedSignaturePromise: Promise<HTMLImageElement | null> | null = null;
+let cachedWatermarkPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadImageCached(src: string): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function loadSignatureImage(): Promise<HTMLImageElement | null> {
+  if (!cachedSignaturePromise) {
+    cachedSignaturePromise = loadImageCached('./signature-gold.png');
+  }
+  return cachedSignaturePromise;
+}
+
+function loadWatermarkImage(): Promise<HTMLImageElement | null> {
+  if (!cachedWatermarkPromise) {
+    cachedWatermarkPromise = loadImageCached('./hutech-watermark.webp');
+  }
+  return cachedWatermarkPromise;
+}
+
 /**
  * Draws subtle bright sky-ivory cotton paper backdrop + navy/gold double hairline frame
  * harmonized with the Sky-Blue & Academic Navy website theme.
  */
-function drawSharedPaperBase(ctx: CanvasRenderingContext2D): void {
+function drawSharedPaperBase(
+  ctx: CanvasRenderingContext2D,
+  watermarkImg?: HTMLImageElement | null
+): void {
   // Soft morning-sky to porcelain-ivory gradient
   const bg = ctx.createLinearGradient(0, 0, 0, CARD_H);
   bg.addColorStop(0, '#EDF6FD');
@@ -49,16 +79,18 @@ function drawSharedPaperBase(ctx: CanvasRenderingContext2D): void {
   drawSoftCloud(860, 175, 0.85);
   ctx.restore();
 
-  // Elegant double editorial frame (Navy outer hairline + Antique Gold inner hairline)
-  ctx.strokeStyle = 'rgba(27, 49, 82, 0.16)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(42, 42, CARD_W - 84, CARD_H - 84);
+  // Subtle lithograph watermark of HUTECH building & pink blossoms shared with the opening card
+  if (watermarkImg) {
+    const wmW = CARD_W - 112;
+    const wmH = wmW * (watermarkImg.naturalHeight / Math.max(1, watermarkImg.naturalWidth));
+    ctx.save();
+    ctx.globalAlpha = 0.19;
+    ctx.drawImage(watermarkImg, 56, 658, wmW, wmH);
+    ctx.restore();
+  }
 
-  ctx.strokeStyle = 'rgba(166, 124, 46, 0.45)';
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(56, 56, CARD_W - 112, CARD_H - 112);
-
-  drawCornerDots(ctx, CARD_W, CARD_H, 56, 4.5, '#B08535');
+  // Ornate thin champagne-gold guilloché diploma border (matches opening card & HUTECH certificate)
+  drawGuillocheBorder(ctx, CARD_W, CARD_H, { outerInset: 26, bandWidth: 30, period: 24 });
 }
 
 /**
@@ -320,8 +352,13 @@ function drawOuterCornerGraduationCap(
 /**
  * Draws the personalized Graduation Invitation Card (matching uploaded reference style + sky/navy theme).
  */
-function renderInviteCard(ctx: CanvasRenderingContext2D, guestName: string): void {
-  drawSharedPaperBase(ctx);
+function renderInviteCard(
+  ctx: CanvasRenderingContext2D,
+  guestName: string,
+  signatureImg: HTMLImageElement | null,
+  watermarkImg: HTMLImageElement | null
+): void {
+  drawSharedPaperBase(ctx, watermarkImg);
 
   ctx.textAlign = 'center';
 
@@ -444,20 +481,30 @@ function renderInviteCard(ctx: CanvasRenderingContext2D, guestName: string): voi
   ctx.fillText(GRADUATION_CONFIG.university, 98, 1418);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#A67C2E';
-  ctx.font = '600 22px "Be Vietnam Pro", sans-serif';
-  ctx.fillText('TÂN KỸ SƯ', CARD_W - 98, 1352);
+  if (signatureImg) {
+    const sigH = 84;
+    const sigW = sigH * (signatureImg.naturalWidth / Math.max(1, signatureImg.naturalHeight));
+    ctx.drawImage(signatureImg, CARD_W - 98 - sigW, 1284, sigW, sigH);
+  } else {
+    ctx.fillStyle = '#A67C2E';
+    ctx.font = '600 22px "Be Vietnam Pro", sans-serif';
+    ctx.fillText('TÂN KỸ SƯ', CARD_W - 98, 1352);
+  }
 
   ctx.fillStyle = '#1B3152';
   ctx.font = 'italic 600 42px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText(GRADUATION_CONFIG.graduateName, CARD_W - 98, 1404);
+  ctx.fillText(GRADUATION_CONFIG.graduateName, CARD_W - 98, 1414);
 }
 
 /**
  * Draws the matching "Thank You & Raincheck / Hẹn Nhậu" Letter Card for guests who can't make it.
  */
-function renderRaincheckCard(ctx: CanvasRenderingContext2D, guestName: string): void {
-  drawSharedPaperBase(ctx);
+function renderRaincheckCard(
+  ctx: CanvasRenderingContext2D,
+  guestName: string,
+  watermarkImg: HTMLImageElement | null
+): void {
+  drawSharedPaperBase(ctx, watermarkImg);
 
   ctx.textAlign = 'center';
 
@@ -580,10 +627,12 @@ async function renderCardToCanvas(
   canvas.height = CARD_H;
   const ctx = canvas.getContext('2d')!;
 
+  const watermarkImg = await loadWatermarkImage();
   if (variant === 'invite') {
-    renderInviteCard(ctx, guestName);
+    const signatureImg = await loadSignatureImage();
+    renderInviteCard(ctx, guestName, signatureImg, watermarkImg);
   } else {
-    renderRaincheckCard(ctx, guestName);
+    renderRaincheckCard(ctx, guestName, watermarkImg);
   }
 
   return canvas;

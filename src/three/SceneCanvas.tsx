@@ -9,6 +9,7 @@ import {
   createInvitationCardTexture,
   createPaperTexture,
   createPolaroidTexture,
+  createSnowflakeTexture,
   createSoftShadowTexture,
   createWaxSealTextures,
 } from './textures';
@@ -68,15 +69,17 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     scene.add(frontFill);
 
     // =========================================================================
-    // 0. SCROLL-DRIVEN BLUE SKY SHADER BACKDROP (GPU-Smooth, Zero Banding)
+    // 0. SCROLL-DRIVEN 4-SEASON SKY SHADER (Hạ -> Thu -> Đông -> Xuân + Sun Disc)
     // =========================================================================
     const skyUniforms = {
-      uTopColor: { value: new THREE.Color('#B4D8F6') },
-      uMidColor: { value: new THREE.Color('#DCEFFB') },
-      uBotColor: { value: new THREE.Color('#F7FBFF') },
+      uTopColor: { value: new THREE.Color('#8CC5F3') },
+      uMidColor: { value: new THREE.Color('#C8E6FC') },
+      uBotColor: { value: new THREE.Color('#F4FAFF') },
       uSunColor: { value: new THREE.Color('#FFF8E6') },
-      uSunPos: { value: new THREE.Vector2(0.78, 0.82) },
-      uSunStrength: { value: 0.42 },
+      uSunPos: { value: new THREE.Vector2(0.78, 0.84) },
+      uSunStrength: { value: 0.44 },
+      uSunDisc: { value: 0.0 },
+      uAspect: { value: window.innerWidth / window.innerHeight },
     };
 
     const skyMat = new THREE.ShaderMaterial({
@@ -97,6 +100,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
         uniform vec3 uSunColor;
         uniform vec2 uSunPos;
         uniform float uSunStrength;
+        uniform float uSunDisc;
+        uniform float uAspect;
         varying vec2 vUv;
 
         void main() {
@@ -104,11 +109,19 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
           vec3 sky = mix(uBotColor, uMidColor, smoothstep(0.0, 0.56, y));
           sky = mix(sky, uTopColor, smoothstep(0.42, 1.0, y));
 
-          // Soft radiant morning/afternoon sun halo
-          vec2 delta = (vUv - uSunPos) * vec2(1.45, 1.0);
+          // Aspect-corrected distance for a true circular sun halo & warm setting sun disc
+          vec2 delta = (vUv - uSunPos) * vec2(uAspect, 1.0);
           float dist = length(delta);
-          float sunGlow = exp(-dist * 2.6) * uSunStrength;
-          sky = mix(sky, uSunColor, clamp(sunGlow, 0.0, 0.65));
+
+          // Wide atmospheric glow
+          float sunGlow = exp(-dist * 2.5) * uSunStrength;
+          sky = mix(sky, uSunColor, clamp(sunGlow, 0.0, 0.68));
+
+          // Soft luminous round sun orb (blooms gently during the Spring apricot sunset)
+          float discCore = 1.0 - smoothstep(0.068, 0.118, dist);
+          float discHalo = exp(-dist * 7.5) * 0.48;
+          vec3 discColor = mix(vec3(1.0, 0.93, 0.78), vec3(1.0, 0.98, 0.92), discCore);
+          sky = mix(sky, discColor, clamp((discCore * 0.88 + discHalo) * uSunDisc, 0.0, 0.95));
 
           // Subtle micro-dither to prevent 8-bit gradient banding
           float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
@@ -121,25 +134,33 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     skyQuad.renderOrder = -100;
     scene.add(skyQuad);
 
-    // Pre-allocated sky palette colors for zero-GC 60fps interpolation
-    const skyDawnTop = new THREE.Color('#B4D8F6');
-    const skyDawnMid = new THREE.Color('#DDEFFB');
-    const skyDawnBot = new THREE.Color('#F7FBFF');
+    // Pre-allocated 4-season palettes for zero-GC 60fps interpolation:
+    // 1. Hạ (Summer — bright azure morning sky over the envelope)
+    const summerTop = new THREE.Color('#8CC5F3');
+    const summerMid = new THREE.Color('#C8E6FC');
+    const summerBot = new THREE.Color('#F4FAFF');
+    // 2. Thu (Autumn — warm golden-blue sky across the 8 Polaroid memories)
+    const autumnTop = new THREE.Color('#84B4DC');
+    const autumnMid = new THREE.Color('#DAE6EB');
+    const autumnBot = new THREE.Color('#F7E3C6');
+    // 3. Đông (Winter — serene crisp cool sky around the countdown & quote)
+    const winterTop = new THREE.Color('#A6C3DE');
+    const winterMid = new THREE.Color('#DCE8F4');
+    const winterBot = new THREE.Color('#F4F8FC');
+    // 4. Xuân (Spring — very soft pale peach-cream sunset + gentle sun for razor-sharp dark text)
+    const springTop = new THREE.Color('#A8C7E4');
+    const springMid = new THREE.Color('#F6E7DB');
+    const springBot = new THREE.Color('#FCE2CC');
 
-    const skyMiddayTop = new THREE.Color('#74B6EB');
-    const skyMiddayMid = new THREE.Color('#BBE0FA');
-    const skyMiddayBot = new THREE.Color('#EEF7FE');
+    const sunSummerCol = new THREE.Color('#FFFBF0');
+    const sunAutumnCol = new THREE.Color('#FFE8BE');
+    const sunWinterCol = new THREE.Color('#F4F9FF');
+    const sunSpringCol = new THREE.Color('#FFE8CC');
 
-    const skyGoldenTop = new THREE.Color('#8CC0EC');
-    const skyGoldenMid = new THREE.Color('#D7E7F5');
-    const skyGoldenBot = new THREE.Color('#FAECD5');
-
-    const skyCloudTop = new THREE.Color('#CBE3F7');
-    const skyCloudMid = new THREE.Color('#ECF4FC');
-    const skyCloudBot = new THREE.Color('#F9FCFF');
-
-    const sunMorningCol = new THREE.Color('#FFFBF0');
-    const sunGoldenCol = new THREE.Color('#FFEAC2');
+    const cloudWhiteCol = new THREE.Color('#FFFFFF');
+    const cloudAutumnCol = new THREE.Color('#FFF6E8');
+    const cloudSpringCol = new THREE.Color('#FFF6EE');
+    const tmpCloudCol = new THREE.Color();
 
     // =========================================================================
     // 1. PERSISTENT SKY AMBIENT LAYER: 3D CLOUDS + BOKEH + SUNLIGHT MOTES + PETALS
@@ -244,60 +265,193 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     const motes = new THREE.Points(moteGeo, moteMat);
     scene.add(motes);
 
-    // 3D Curved Drifting Petals (bright ivory, warm champagne, soft sakura-blush, sunlit gold)
-    const petalShape = new THREE.Shape();
-    petalShape.moveTo(0, 0);
-    petalShape.bezierCurveTo(0.09, 0.06, 0.11, 0.21, 0, 0.3);
-    petalShape.bezierCurveTo(-0.11, 0.21, -0.09, 0.06, 0, 0);
-    const petalGeo = new THREE.ShapeGeometry(petalShape, 8);
-    const pPos = petalGeo.attributes.position;
-    for (let i = 0; i < pPos.count; i++) {
-      const px = pPos.getX(i);
-      const py = pPos.getY(i);
-      pPos.setZ(i, Math.sin(py * 9) * 0.025 + px * px * 1.4);
-    }
-    petalGeo.computeVertexNormals();
-
-    const petalPalette = ['#FFFFFF', '#FFF4DE', '#F5D6D2', '#F2DFB8'];
-    const petals: Array<{
+    // =========================================================================
+    // 1B. FOUR-SEASON DRIFTING PARTICLES (Hạ -> Thu -> Đông -> Xuân)
+    // =========================================================================
+    interface MeshParticle {
       mesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
       vy: number;
       vx: number;
       rotSpeed: THREE.Vector3;
       swayPhase: number;
-    }> = [];
-
-    for (let i = 0; i < 34; i++) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: petalPalette[i % petalPalette.length],
-        roughness: 0.5,
-        metalness: 0.05,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const mesh = new THREE.Mesh(petalGeo, mat);
-      const s = 0.48 + Math.random() * 0.68;
-      mesh.scale.set(s, s, s);
-      mesh.position.set(
-        (Math.random() - 0.5) * 14,
-        (Math.random() - 0.5) * 10,
-        -5 + Math.random() * 9
-      );
-      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      scene.add(mesh);
-      petals.push({
-        mesh,
-        vy: 0.22 + Math.random() * 0.28,
-        vx: 0.08 + (Math.random() - 0.3) * 0.18,
-        rotSpeed: new THREE.Vector3(
-          (Math.random() - 0.5) * 1.0,
-          (Math.random() - 0.5) * 1.2,
-          (Math.random() - 0.5) * 0.85
-        ),
-        swayPhase: Math.random() * Math.PI * 2,
-      });
     }
+
+    const createMeshSeasonGroup = (
+      geo: THREE.BufferGeometry,
+      palette: string[],
+      count: number,
+      scaleMin: number,
+      scaleRange: number,
+      vyBase: number,
+      vxDrift: number
+    ): { group: THREE.Group; items: MeshParticle[] } => {
+      const group = new THREE.Group();
+      scene.add(group);
+      const items: MeshParticle[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const mat = new THREE.MeshStandardMaterial({
+          color: palette[i % palette.length],
+          roughness: 0.52,
+          metalness: 0.04,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        const s = scaleMin + Math.random() * scaleRange;
+        mesh.scale.set(s, s, s);
+        mesh.position.set(
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 10,
+          -5 + Math.random() * 9
+        );
+        mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+        group.add(mesh);
+        items.push({
+          mesh,
+          mat,
+          vy: vyBase + Math.random() * 0.24,
+          vx: vxDrift + (Math.random() - 0.4) * 0.16,
+          rotSpeed: new THREE.Vector3(
+            (Math.random() - 0.5) * 1.05,
+            (Math.random() - 0.5) * 1.25,
+            (Math.random() - 0.5) * 0.9
+          ),
+          swayPhase: Math.random() * Math.PI * 2,
+        });
+      }
+      return { group, items };
+    };
+
+    interface SpriteParticle {
+      sprite: THREE.Sprite;
+      mat: THREE.SpriteMaterial;
+      vy: number;
+      vx: number;
+      vRot: number;
+      swayPhase: number;
+      baseAlpha: number;
+    }
+
+    const createSpriteSeasonGroup = (
+      textures: THREE.Texture[],
+      count: number,
+      sizeMin: number,
+      sizeRange: number,
+      vyBase: number,
+      vxDrift: number,
+      spinRange: number
+    ): { group: THREE.Group; items: SpriteParticle[] } => {
+      const group = new THREE.Group();
+      scene.add(group);
+      const items: SpriteParticle[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const baseAlpha = 0.65 + Math.random() * 0.28;
+        const mat = new THREE.SpriteMaterial({
+          map: textures[i % textures.length],
+          transparent: true,
+          opacity: 0,
+          rotation: Math.random() * Math.PI * 2,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(mat);
+        const s = sizeMin + Math.random() * sizeRange;
+        sprite.scale.set(s, s, 1);
+        sprite.position.set(
+          (Math.random() - 0.5) * 14,
+          (Math.random() - 0.5) * 10,
+          -4.5 + Math.random() * 9
+        );
+        group.add(sprite);
+        items.push({
+          sprite,
+          mat,
+          vy: vyBase + Math.random() * 0.2,
+          vx: vxDrift + (Math.random() - 0.45) * 0.14,
+          vRot: (Math.random() - 0.5) * spinRange,
+          swayPhase: Math.random() * Math.PI * 2,
+          baseAlpha,
+        });
+      }
+      return { group, items };
+    };
+
+    // HẠ (Summer): Slender 3D curved royal-poinciana / white petals
+    const summerShape = new THREE.Shape();
+    summerShape.moveTo(0, 0);
+    summerShape.bezierCurveTo(0.08, 0.06, 0.1, 0.22, 0, 0.31);
+    summerShape.bezierCurveTo(-0.1, 0.22, -0.08, 0.06, 0, 0);
+    const summerGeo = new THREE.ShapeGeometry(summerShape, 8);
+    const sPos = summerGeo.attributes.position;
+    for (let i = 0; i < sPos.count; i++) {
+      sPos.setZ(i, Math.sin(sPos.getY(i) * 9) * 0.025 + sPos.getX(i) * sPos.getX(i) * 1.4);
+    }
+    summerGeo.computeVertexNormals();
+    const summerSeason = createMeshSeasonGroup(
+      summerGeo,
+      ['#FFFFFF', '#FFF6E5', '#EC6D63', '#F49E92'],
+      24,
+      0.5,
+      0.55,
+      0.24,
+      0.08
+    );
+
+    // THU (Autumn): Sculpted golden Ginkgo fan leaves
+    const ginkgoShape = new THREE.Shape();
+    ginkgoShape.moveTo(0, -0.06);
+    ginkgoShape.lineTo(0, 0.04);
+    ginkgoShape.quadraticCurveTo(0.14, 0.06, 0.24, 0.18);
+    ginkgoShape.quadraticCurveTo(0.12, 0.26, 0.03, 0.24);
+    ginkgoShape.lineTo(0, 0.17);
+    ginkgoShape.lineTo(-0.03, 0.24);
+    ginkgoShape.quadraticCurveTo(-0.12, 0.26, -0.24, 0.18);
+    ginkgoShape.quadraticCurveTo(-0.14, 0.06, 0, 0.04);
+    ginkgoShape.closePath();
+    const ginkgoGeo = new THREE.ShapeGeometry(ginkgoShape, 10);
+    const gPos = ginkgoGeo.attributes.position;
+    for (let i = 0; i < gPos.count; i++) {
+      gPos.setZ(i, Math.sin(gPos.getX(i) * 8) * 0.02 + gPos.getY(i) * 0.04);
+    }
+    ginkgoGeo.computeVertexNormals();
+    const autumnSeason = createMeshSeasonGroup(
+      ginkgoGeo,
+      ['#E8AC38', '#D8822E', '#F2C964', '#CC6836'],
+      22,
+      0.55,
+      0.5,
+      0.28,
+      0.11
+    );
+
+    // ĐÔNG (Winter): Delicate 6-point crystalline snowflakes
+    const snowTexture = createSnowflakeTexture();
+    const winterSeason = createSpriteSeasonGroup([snowTexture], 28, 0.16, 0.22, 0.2, 0, 0.4);
+
+    // XUÂN (Spring — Soft Apricot Sunset): Rounded 3D curved golden hoa mai & pink hoa đào petals
+    const maiShape = new THREE.Shape();
+    maiShape.moveTo(0, 0);
+    maiShape.bezierCurveTo(0.11, 0.04, 0.13, 0.18, 0.06, 0.24);
+    maiShape.quadraticCurveTo(0, 0.27, -0.06, 0.24);
+    maiShape.bezierCurveTo(-0.13, 0.18, -0.11, 0.04, 0, 0);
+    const maiGeo = new THREE.ShapeGeometry(maiShape, 10);
+    const mPos = maiGeo.attributes.position;
+    for (let i = 0; i < mPos.count; i++) {
+      mPos.setZ(i, Math.sin(mPos.getY(i) * 10) * 0.022 + mPos.getX(i) * mPos.getX(i) * 1.2);
+    }
+    maiGeo.computeVertexNormals();
+    const springSeason = createMeshSeasonGroup(
+      maiGeo,
+      ['#F8D252', '#FCE58D', '#F7C2C8', '#FFF5DC'],
+      26,
+      0.52,
+      0.52,
+      0.21,
+      0.06
+    );
 
     const softShadowTex = createSoftShadowTexture();
 
@@ -313,8 +467,8 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     const halfH = envH / 2;
     const topFlapLen = envH * 0.58;
 
-    const envOuterTex = createPaperTexture('#398CD6', 8);
-    const envPocketTex = createPaperTexture('#2B7AC2', 8);
+    const envOuterTex = createPaperTexture('#398CD6', 8, true);
+    const envPocketTex = createPaperTexture('#2B7AC2', 8, true);
     const linerTex = createEnvelopeLinerTexture();
 
     const envelopeBody = new THREE.Group();
@@ -420,6 +574,30 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     bottomCrease.renderOrder = 6;
     envelopeBody.add(bottomCrease);
 
+    // Open-top U-shaped brushed-gold foil double border tucked strictly inside the blue pocket flaps
+    const foilFrameMat = new THREE.LineBasicMaterial({
+      color: '#F4C958',
+      transparent: true,
+      opacity: 0.72,
+    });
+    const makePocketBorder = (inset: number, z: number) => {
+      const t = inset / (halfW - 0.08);
+      const topY = halfH + t * (0.04 - halfH) - 0.015;
+      return new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-halfW + inset, topY, z),
+        new THREE.Vector3(-halfW + inset, -halfH + inset, z),
+        new THREE.Vector3(halfW - inset, -halfH + inset, z),
+        new THREE.Vector3(halfW - inset, topY, z),
+      ]);
+    };
+    const outerFoilFrame = new THREE.Line(makePocketBorder(0.055, 0.081), foilFrameMat);
+    outerFoilFrame.renderOrder = 6;
+    envelopeBody.add(outerFoilFrame);
+
+    const innerFoilFrame = new THREE.Line(makePocketBorder(0.105, 0.081), foilFrameMat);
+    innerFoilFrame.renderOrder = 6;
+    envelopeBody.add(innerFoilFrame);
+
     // Top Hinged Flap with smooth die-cut rounded V-tip
     const topFlapPivot = new THREE.Group();
     topFlapPivot.position.set(0, halfH, 0.088);
@@ -484,17 +662,18 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     topFlapTrim.renderOrder = 8;
     topFlapPivot.add(topFlapTrim);
 
-    // 3D Embossed HUTECH Crimson-Red Wax Seal ("TT") perched at the rounded flap tip
+    // 3D Embossed HUTECH 31st Anniversary Wax Seal ("31 / 1995–2026 / HUTECH")
     const { map: waxMap, bumpMap: waxBump } = createWaxSealTextures();
-    const waxGeo = new THREE.CylinderGeometry(0.29, 0.31, 0.055, 36);
+    waxMap.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+    const waxGeo = new THREE.CylinderGeometry(0.36, 0.38, 0.058, 44);
     waxGeo.rotateX(Math.PI / 2);
     const waxMat = new THREE.MeshStandardMaterial({
       map: waxMap,
       bumpMap: waxBump,
-      bumpScale: 0.045,
-      roughness: 0.28,
-      metalness: 0.12,
-      emissive: new THREE.Color('#FF5A4E'),
+      bumpScale: 0.05,
+      roughness: 0.26,
+      metalness: 0.14,
+      emissive: new THREE.Color('#FF6B4A'),
       emissiveIntensity: 0,
       transparent: true,
     });
@@ -506,14 +685,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     const flareTexture = createFlareTexture();
     const sealGlowMat = new THREE.SpriteMaterial({
       map: flareTexture,
-      color: '#F3CB72',
+      color: '#F6D27C',
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
     const sealGlow = new THREE.Sprite(sealGlowMat);
-    sealGlow.scale.set(1.55, 1.55, 1);
-    sealGlow.position.set(0, -topFlapLen + 0.08, 0.09);
+    sealGlow.scale.set(1.85, 1.85, 1);
+    sealGlow.position.set(0, -topFlapLen + 0.08, 0.095);
     sealGlow.renderOrder = 10;
     topFlapPivot.add(sealGlow);
 
@@ -558,6 +737,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       topFlapInnerMat,
       waxMat,
       creaseMat,
+      foilFrameMat,
     ];
 
     // =========================================================================
@@ -824,6 +1004,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       const h = window.innerHeight;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      skyUniforms.uAspect.value = w / Math.max(1, h);
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
@@ -864,45 +1045,59 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       camera.position.y = pointer.y * 0.12;
       camera.lookAt(0, 0, 0);
 
-      // 0. Scroll-Driven Sky Color Journey: Dawn Mist -> Radiant Blue -> Golden Afternoon -> Cloud White
-      const toMidday = smoothstep(0.0, 0.22, smooth.storyProgress);
-      const toGolden = smoothstep(0.76, 1.0, smooth.storyProgress);
-      const toCloudWhite = smoothstep(0.55, 1.0, smooth.saveDateProgress);
+      // 0. Scroll-Driven 4-Season Sky Journey: Hạ -> Thu -> Đông -> Xuân (Sunset + Sun Disc)
+      const toAutumn = smoothstep(0.02, 0.24, smooth.storyProgress);
+      const toWinter = smoothstep(0.76, 1.0, smooth.storyProgress);
+      const toSpring = smoothstep(0.42, 1.0, smooth.saveDateProgress);
 
       skyUniforms.uTopColor.value
-        .copy(skyDawnTop)
-        .lerp(skyMiddayTop, toMidday)
-        .lerp(skyGoldenTop, toGolden)
-        .lerp(skyCloudTop, toCloudWhite);
+        .copy(summerTop)
+        .lerp(autumnTop, toAutumn)
+        .lerp(winterTop, toWinter)
+        .lerp(springTop, toSpring);
 
       skyUniforms.uMidColor.value
-        .copy(skyDawnMid)
-        .lerp(skyMiddayMid, toMidday)
-        .lerp(skyGoldenMid, toGolden)
-        .lerp(skyCloudMid, toCloudWhite);
+        .copy(summerMid)
+        .lerp(autumnMid, toAutumn)
+        .lerp(winterMid, toWinter)
+        .lerp(springMid, toSpring);
 
       skyUniforms.uBotColor.value
-        .copy(skyDawnBot)
-        .lerp(skyMiddayBot, toMidday)
-        .lerp(skyGoldenBot, toGolden)
-        .lerp(skyCloudBot, toCloudWhite);
+        .copy(summerBot)
+        .lerp(autumnBot, toAutumn)
+        .lerp(winterBot, toWinter)
+        .lerp(springBot, toSpring);
 
       skyUniforms.uSunColor.value
-        .copy(sunMorningCol)
-        .lerp(sunGoldenCol, toGolden * (1 - toCloudWhite * 0.7));
-      skyUniforms.uSunPos.value.set(
-        lerp(0.78, 0.5, toGolden * (1 - toCloudWhite)),
-        lerp(0.84, 0.72, toGolden)
-      );
-      skyUniforms.uSunStrength.value = lerp(0.4, 0.62, toGolden * (1 - toCloudWhite));
+        .copy(sunSummerCol)
+        .lerp(sunAutumnCol, toAutumn)
+        .lerp(sunWinterCol, toWinter)
+        .lerp(sunSpringCol, toSpring);
 
-      // 1. Animate 3D drifting clouds, bokeh, sunlit motes & petals
-      const cloudSoften = lerp(1.0, 0.52, toCloudWhite);
+      // Sun drifts gracefully downward from morning zenith (Hạ) to warm sunset horizon (Xuân)
+      const sunX = lerp(lerp(0.78, 0.64, toAutumn), 0.78, toSpring);
+      const sunY = lerp(lerp(0.84, 0.7, toAutumn), lerp(0.74, 0.36, toSpring), toWinter);
+      skyUniforms.uSunPos.value.set(sunX, sunY);
+      skyUniforms.uSunStrength.value =
+        lerp(lerp(0.42, 0.52, toAutumn), 0.32, toWinter * (1 - toSpring)) + toSpring * 0.24;
+      // Soft gentle setting sun orb during the pale apricot Spring sunset
+      skyUniforms.uSunDisc.value = toSpring * 0.68;
+
+      // Normalized seasonal crossfade weights (sum cleanly without popping)
+      const wSummer = 1 - toAutumn;
+      const wAutumn = toAutumn * (1 - toWinter);
+      const wWinter = toWinter * (1 - toSpring);
+      const wSpring = toSpring;
+
+      // 1. Animate 3D drifting clouds (tinted subtly warm in Autumn & Spring sunset)
+      tmpCloudCol.copy(cloudWhiteCol).lerp(cloudAutumnCol, wAutumn).lerp(cloudSpringCol, wSpring);
+      const cloudSoften = lerp(1.0, 0.72, wSpring);
       for (const c of clouds) {
         const driftedX = ((c.baseX + elapsed * c.driftSpeed + 15) % 30) - 15;
         c.sprite.position.x = driftedX + pointer.x * 0.35;
         c.sprite.position.y = c.baseY + smooth.totalProgress * c.parallax * 0.9;
         if (c.sprite.position.y > 7.8) c.sprite.position.y -= 11.5;
+        c.mat.color.copy(tmpCloudCol);
         c.mat.opacity = c.baseOpacity * cloudSoften;
       }
 
@@ -916,18 +1111,47 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       motes.rotation.y = elapsed * 0.012;
       motes.position.y = smooth.totalProgress * 1.2;
 
-      for (const p of petals) {
-        p.mesh.position.y -= p.vy * dt;
-        p.mesh.position.x += (p.vx + Math.sin(elapsed * 0.9 + p.swayPhase) * 0.22) * dt;
-        p.mesh.rotation.x += p.rotSpeed.x * dt;
-        p.mesh.rotation.y += p.rotSpeed.y * dt;
-        p.mesh.rotation.z += p.rotSpeed.z * dt;
-
-        if (p.mesh.position.y < -5.8) {
-          p.mesh.position.y = 5.8;
-          p.mesh.position.x = (Math.random() - 0.5) * 14;
+      const updateMeshSeason = (season: { group: THREE.Group; items: MeshParticle[] }, weight: number) => {
+        const active = weight > 0.006;
+        season.group.visible = active;
+        if (!active) return;
+        for (const p of season.items) {
+          p.mat.opacity = weight * 0.88;
+          p.mesh.position.y -= p.vy * dt;
+          p.mesh.position.x += (p.vx + Math.sin(elapsed * 0.9 + p.swayPhase) * 0.22) * dt;
+          p.mesh.rotation.x += p.rotSpeed.x * dt;
+          p.mesh.rotation.y += p.rotSpeed.y * dt;
+          p.mesh.rotation.z += p.rotSpeed.z * dt;
+          if (p.mesh.position.y < -5.8) {
+            p.mesh.position.y = 5.8;
+            p.mesh.position.x = (Math.random() - 0.5) * 14;
+          }
         }
-      }
+      };
+
+      const updateSpriteSeason = (
+        season: { group: THREE.Group; items: SpriteParticle[] },
+        weight: number
+      ) => {
+        const active = weight > 0.006;
+        season.group.visible = active;
+        if (!active) return;
+        for (const p of season.items) {
+          p.mat.opacity = weight * p.baseAlpha;
+          p.mat.rotation += p.vRot * dt;
+          p.sprite.position.y -= p.vy * dt;
+          p.sprite.position.x += (p.vx + Math.sin(elapsed * 0.82 + p.swayPhase) * 0.2) * dt;
+          if (p.sprite.position.y < -5.8) {
+            p.sprite.position.y = 5.8;
+            p.sprite.position.x = (Math.random() - 0.5) * 14;
+          }
+        }
+      };
+
+      updateMeshSeason(summerSeason, wSummer);
+      updateMeshSeason(autumnSeason, wAutumn);
+      updateSpriteSeason(winterSeason, wWinter);
+      updateMeshSeason(springSeason, wSpring);
 
       // 2. ACT 1 — LANDSCAPE NAVY ENVELOPE & CARD CHOREOGRAPHY
       const ep = smooth.envelopeProgress;
@@ -951,14 +1175,14 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
         const idleFloat = Math.sin(elapsed * 1.1) * 0.05 * (1 - flapOpenT);
         envelopeRoot.position.x = 0;
         envelopeRoot.position.y = idleFloat + openDip;
-        envelopeRoot.rotation.z = lerp(-0.032, 0, alignT);
-        envelopeRoot.rotation.y = lerp(-0.08, 0, alignT) + pointer.x * 0.055 * (1 - cardExitT);
+        envelopeRoot.rotation.z = lerp(-0.028, 0, alignT);
+        envelopeRoot.rotation.y = lerp(-0.075, 0, alignT) + pointer.x * 0.055 * (1 - cardExitT);
         envelopeRoot.rotation.x = pointer.y * 0.035 * (1 - cardExitT);
 
-        // Antique gold wax seal illuminates and dissolves right before flap lifts
-        waxMat.emissiveIntensity = sealGlowT * 1.4;
-        sealGlowMat.opacity = sealGlowT * 0.85;
-        const sealScale = (1 + sealGlowT * 0.16) * (1 - sealPopT);
+        // HUTECH 31st anniversary crimson-gold wax seal glows warmly and pops open
+        waxMat.emissiveIntensity = sealGlowT * 1.35;
+        sealGlowMat.opacity = sealGlowT * 0.88;
+        const sealScale = (1 + sealGlowT * 0.15) * (1 - sealPopT);
         waxSeal.scale.setScalar(Math.max(0.001, sealScale));
         waxSeal.visible = sealScale > 0.02;
 
@@ -975,9 +1199,11 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
         const envOpacity = 1 - smoothstep(0.58, 0.74, ep);
         for (const m of envelopeFadeMaterials) {
           if (m === creaseMat) {
-            m.opacity = envOpacity * 0.55;
+            m.opacity = envOpacity * 0.85;
+          } else if (m === foilFrameMat) {
+            m.opacity = envOpacity * 0.72;
           } else if (m === envShadowMat) {
-            m.opacity = envOpacity * 0.82;
+            m.opacity = envOpacity * 0.78;
           } else {
             m.opacity = envOpacity;
           }

@@ -5,7 +5,16 @@ import { SceneCanvas, ScrollPhases } from './three/SceneCanvas';
 import { Navbar } from './components/Navbar';
 import { Countdown } from './components/Countdown';
 import { RsvpSection } from './components/RsvpSection';
-import { clamp01, smoothstep } from './utils/math';
+import { HorizonStory, HorizonStoryHandles } from './components/HorizonStory';
+import { clamp01, lerp, smoothstep } from './utils/math';
+
+function mixRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number
+): [number, number, number] {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
 
 function getTrackProgress(el: HTMLDivElement | null, vh: number): number {
   if (!el) return 0;
@@ -42,6 +51,7 @@ export const App: React.FC = () => {
   // Interlude text refs (updated directly in RAF for smooth 60fps transitions)
   const journeyIntroRef = useRef<HTMLDivElement | null>(null);
   const andNowRef = useRef<HTMLDivElement | null>(null);
+  const horizonRef = useRef<HorizonStoryHandles | null>(null);
 
   const phasesRef = useRef<ScrollPhases>({
     envelopeProgress: 0,
@@ -94,6 +104,38 @@ export const App: React.FC = () => {
 
       updateInterlude(journeyIntroRef.current, storyProgress, 0.0, 0.065, 0.115, 0.195, 0.05);
       updateInterlude(andNowRef.current, storyProgress, 0.835, 0.895, 0.945, 1.0, 0.04);
+
+      // Pan the coming-of-age horizon panorama & subtly match silhouette/hill tint to the 4 seasons
+      const h = horizonRef.current;
+      if (h) {
+        if (h.panTrack) {
+          const maxPan = Math.max(0, h.panTrack.offsetWidth - window.innerWidth);
+          h.panTrack.style.transform = `translate3d(${(-maxPan * totalProgress).toFixed(1)}px, 0, 0)`;
+        }
+        h.midHill?.setAttribute(
+          'transform',
+          `translate(${lerp(0, -110, totalProgress).toFixed(1)}, 0)`
+        );
+        h.farHill?.setAttribute(
+          'transform',
+          `translate(${lerp(0, -52, totalProgress).toFixed(1)}, 0)`
+        );
+
+        const toAutumn = smoothstep(0.02, 0.24, storyProgress);
+        const toWinter = smoothstep(0.76, 1.0, storyProgress);
+        const toSpring = smoothstep(0.42, 1.0, saveDateProgress);
+
+        let rgb: [number, number, number] = [68, 114, 162]; // Hạ: soft cerulean
+        rgb = mixRgb(rgb, [126, 94, 68], toAutumn); // Thu: warm dusty bronze
+        rgb = mixRgb(rgb, [82, 112, 146], toWinter); // Đông: crisp misty slate-blue
+        rgb = mixRgb(rgb, [104, 84, 96], toSpring); // Xuân: gentle warm sunset-plum
+
+        const fillCss = `rgb(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])})`;
+        h.root?.style.setProperty('--horizon-tint', fillCss);
+        h.groundFill?.setAttribute('fill', fillCss);
+        h.midHill?.setAttribute('fill', fillCss);
+        h.farHill?.setAttribute('fill', fillCss);
+      }
     };
 
     const raf = (time: number) => {
@@ -113,6 +155,9 @@ export const App: React.FC = () => {
     <div id="top" className="app-shell">
       {/* Persistent 60fps Three.js WebGL Layer */}
       <SceneCanvas phasesRef={phasesRef} />
+
+      {/* Subtle Parallax Horizon Silhouette Story (Child -> Student -> Engineer -> Graduate) */}
+      <HorizonStory ref={horizonRef} />
 
       {/* Minimal Fixed Header */}
       <Navbar />

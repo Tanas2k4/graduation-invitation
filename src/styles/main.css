@@ -59,6 +59,72 @@ body {
 }
 
 /* =========================================================================
+   SUBTLE PARALLAX HORIZON STORY (colorful seasonal trees + soft silhouettes)
+========================================================================= */
+.horizon-story {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(185px, 28vh, 275px);
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.horizon-bg-hills {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.horizon-pan-track {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 100%;
+  width: max(2800px, 220vw);
+  will-change: transform;
+}
+
+.horizon-track-ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 30%;
+  display: block;
+}
+
+.horizon-tree {
+  position: absolute;
+  transform: translateX(-50%);
+  width: auto;
+  opacity: 0.64;
+  filter: saturate(0.94);
+  user-select: none;
+  pointer-events: none;
+}
+
+.horizon-stage {
+  position: absolute;
+  transform: translateX(-50%);
+  background-color: var(--horizon-tint, #4472a2);
+  opacity: 0.24;
+  -webkit-mask-image: var(--stage-mask);
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center bottom;
+  mask-image: var(--stage-mask);
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center bottom;
+}
+
+/* =========================================================================
    FIXED MINIMAL NAVBAR (Light Ivory Editorial)
 ========================================================================= */
 .top-nav {
@@ -818,70 +884,82 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  padding-top: 22px;
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  gap: 18px;
+  padding-top: 24px;
+  opacity: 0.56;
+  transform: translateY(0);
+  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
 .generated-card-hover-zone:hover .card-bottom-actions,
 .generated-card-hover-zone:focus-within .card-bottom-actions {
   opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
 }
 
 @media (hover: none) {
   .card-bottom-actions {
-    opacity: 1;
-    transform: translateY(0);
-    pointer-events: auto;
+    opacity: 0.92;
   }
 }
 
-.card-square-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.card-action-dot {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  color: rgba(27, 49, 82, 0.38);
+  user-select: none;
+}
+
+.card-editorial-action {
+  position: relative;
+  background: none;
+  border: none;
+  padding: 2px 2px 4px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 300;
+  font-size: 1.18rem;
+  letter-spacing: 0.04em;
+  color: rgba(27, 49, 82, 0.72);
   cursor: pointer;
-  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease,
-    color 0.2s ease, box-shadow 0.2s ease;
+  transition: color 0.25s ease;
 }
 
-.card-square-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-.card-square-btn.is-outline {
-  background: transparent;
-  border: 1.5px solid var(--navy);
+.card-editorial-action.is-primary {
   color: var(--navy);
 }
 
-.card-square-btn.is-outline:hover {
-  transform: translateY(-2px);
-  background: rgba(255, 255, 255, 0.72);
-  border-color: var(--gold);
+.card-editorial-action::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease;
+}
+
+.card-editorial-action:hover,
+.card-editorial-action:focus-visible {
+  color: var(--navy);
+  outline: none;
+}
+
+.card-editorial-action.is-primary:hover::after,
+.card-editorial-action.is-primary:focus-visible::after {
+  background: var(--gold);
+}
+
+.card-editorial-action:hover::after,
+.card-editorial-action:focus-visible::after,
+.card-editorial-action.is-saved::after {
+  transform: scaleX(1);
+}
+
+.card-editorial-action.is-saved {
   color: var(--gold);
-}
-
-.card-square-btn.is-solid {
-  background: var(--navy);
-  border: 1.5px solid var(--navy);
-  color: #f8fbff;
-}
-
-.card-square-btn.is-solid:hover {
-  transform: translateY(-2px);
-  background: var(--navy-hover);
-  border-color: var(--navy-hover);
-  box-shadow: 0 10px 22px rgba(27, 49, 82, 0.22);
 }
 
 .rsvp-actions-row {

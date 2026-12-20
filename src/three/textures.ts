@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { GRADUATION_CONFIG, MilestoneItem } from '../data/graduationConfig';
-import { applyPaperGrain, drawCornerDots } from '../utils/canvas';
+import { applyPaperGrain, drawGuillocheBorder } from '../utils/canvas';
 
 /**
- * Generates a tactile fine cotton paper texture with organic grain and subtle vignette.
+ * Generates a tactile fine cotton/linen paper texture with organic grain, optional weave, and subtle vignette.
  */
-export function createPaperTexture(baseHex: string, grainStrength = 10): THREE.CanvasTexture {
+export function createPaperTexture(
+  baseHex: string,
+  grainStrength = 10,
+  linen = false
+): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -14,6 +18,29 @@ export function createPaperTexture(baseHex: string, grainStrength = 10): THREE.C
 
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
+
+  if (linen) {
+    // Subtle cross-hatched luxury linen stationery weave
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < size; i += 6) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(12, 34, 64, 0.045)';
+    for (let i = 3; i < size; i += 6) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+  }
 
   const grad = ctx.createRadialGradient(
     size * 0.45,
@@ -83,80 +110,121 @@ export function createEnvelopeLinerTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a detailed embossed HUTECH Crimson-Red wax seal texture + bump map with gold relief.
+ * Generates a detailed embossed HUTECH 31st Anniversary (1995-2026) crimson-red wax seal
+ * with antique-gold 3D relief bump map.
  */
 export function createWaxSealTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
   const size = 512;
   const mapCanvas = document.createElement('canvas');
   mapCanvas.width = size;
   mapCanvas.height = size;
-  const ctx = mapCanvas.getContext('2d')!;
-
-  const cx = size / 2;
-  const cy = size / 2;
-
-  const radGrad = ctx.createRadialGradient(cx - 40, cy - 40, 18, cx, cy, size * 0.48);
-  radGrad.addColorStop(0, '#E8454A');
-  radGrad.addColorStop(0.52, '#CD242B');
-  radGrad.addColorStop(0.84, '#A4181E');
-  radGrad.addColorStop(1, '#7D1015');
-  ctx.fillStyle = radGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = 'rgba(255, 226, 168, 0.62)';
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(84, 10, 14, 0.52)';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.315, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 224, 158, 0.58)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.24, Math.PI * 0.18, Math.PI * 0.82);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.24, Math.PI * 1.18, Math.PI * 1.82);
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(255, 238, 198, 0.88)';
-  ctx.font = 'italic 600 92px "Cormorant Garamond", Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(GRADUATION_CONFIG.sealInitials, cx, cy + 4);
-
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = size;
   bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d')!;
-  bCtx.fillStyle = '#707070';
-  bCtx.fillRect(0, 0, size, size);
 
-  bCtx.strokeStyle = '#ffffff';
-  bCtx.lineWidth = 34;
-  bCtx.beginPath();
-  bCtx.arc(cx, cy, size * 0.41, 0, Math.PI * 2);
-  bCtx.stroke();
+  const drawSeal = () => {
+    const ctx = mapCanvas.getContext('2d')!;
+    const bCtx = bumpCanvas.getContext('2d')!;
+    const cx = size / 2;
+    const cy = size / 2;
 
-  bCtx.fillStyle = '#484848';
-  bCtx.beginPath();
-  bCtx.arc(cx, cy, size * 0.33, 0, Math.PI * 2);
-  bCtx.fill();
+    // Crimson-red HUTECH wax base with glossy radial lighting
+    const radGrad = ctx.createRadialGradient(cx - 44, cy - 44, 20, cx, cy, size * 0.48);
+    radGrad.addColorStop(0, '#EA484E');
+    radGrad.addColorStop(0.5, '#C92128');
+    radGrad.addColorStop(0.84, '#9E161C');
+    radGrad.addColorStop(1, '#750D12');
+    ctx.fillStyle = radGrad;
+    ctx.fillRect(0, 0, size, size);
 
-  bCtx.fillStyle = '#e5e5e5';
-  bCtx.font = 'italic 600 92px "Cormorant Garamond", Georgia, serif';
-  bCtx.textAlign = 'center';
-  bCtx.textBaseline = 'middle';
-  bCtx.fillText(GRADUATION_CONFIG.sealInitials, cx, cy + 4);
+    // Outer embossed gold wax rim
+    ctx.strokeStyle = 'rgba(255, 228, 168, 0.78)';
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.37, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(84, 10, 14, 0.52)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Fine inner ring
+    ctx.strokeStyle = 'rgba(255, 228, 168, 0.38)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.315, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Stylized "31" embossed in warm antique gold
+    const drawEmblemGlyphs = (target: CanvasRenderingContext2D, mainColor: string, bannerBg: string, bannerFg: string) => {
+      target.save();
+      target.textAlign = 'center';
+      target.textBaseline = 'middle';
+
+      // Big bold "31"
+      target.fillStyle = mainColor;
+      target.font = '800 184px "Be Vietnam Pro", Arial, sans-serif';
+      target.fillText('31', cx - 2, cy - 32);
+
+      // Small curved-end banner ribbon "1995 - 2026" overlapping lower base of "31"
+      target.fillStyle = bannerBg;
+      target.beginPath();
+      target.roundRect(cx - 102, cy + 28, 204, 34, 6);
+      target.fill();
+
+      target.fillStyle = bannerFg;
+      target.font = '700 20px "Be Vietnam Pro", Arial, sans-serif';
+      target.fillText('1995 – 2026', cx, cy + 46);
+
+      // Bold "HUTECH" wordmark underneath
+      target.fillStyle = mainColor;
+      target.font = '800 44px "Be Vietnam Pro", Arial, sans-serif';
+      target.fillText('HUTECH', cx, cy + 98);
+      target.restore();
+    };
+
+    // Subtle dark recessed shadow offset for convincing 3D stamped depth
+    ctx.save();
+    ctx.translate(2.5, 3);
+    drawEmblemGlyphs(ctx, 'rgba(72, 6, 10, 0.55)', 'rgba(65, 5, 8, 0.45)', 'rgba(0, 0, 0, 0)');
+    ctx.restore();
+
+    // Gold-relief foreground stamp
+    drawEmblemGlyphs(ctx, '#F9DF9B', '#B21C22', '#FFF4CE');
+
+    // Matching Bump Map for physical 3D light catch
+    bCtx.fillStyle = '#686868';
+    bCtx.fillRect(0, 0, size, size);
+
+    bCtx.strokeStyle = '#ffffff';
+    bCtx.lineWidth = 36;
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
+    bCtx.stroke();
+
+    bCtx.fillStyle = '#424242';
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, size * 0.34, 0, Math.PI * 2);
+    bCtx.fill();
+
+    drawEmblemGlyphs(bCtx, '#f0f0f0', '#b8b8b8', '#484848');
+  };
+
+  drawSeal();
 
   const map = new THREE.CanvasTexture(mapCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+
+  if (typeof document !== 'undefined' && document.fonts) {
+    void document.fonts.ready.then(() => {
+      drawSeal();
+      map.needsUpdate = true;
+      bumpMap.needsUpdate = true;
+    });
+  }
 
   return { map, bumpMap };
 }
@@ -164,7 +232,10 @@ export function createWaxSealTextures(): { map: THREE.CanvasTexture; bumpMap: TH
 /**
  * Renders the crisp HiDPI landscape porcelain-white & navy/gold graduation invitation card texture.
  */
-export function drawInvitationCardCanvas(canvas: HTMLCanvasElement): void {
+export function drawInvitationCardCanvas(
+  canvas: HTMLCanvasElement,
+  watermarkImg?: HTMLImageElement | null
+): void {
   const logicalW = 1360;
   const logicalH = 880;
   const scaleX = canvas.width / logicalW;
@@ -184,16 +255,16 @@ export function drawInvitationCardCanvas(canvas: HTMLCanvasElement): void {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Outer fine academic-navy & gold double frame
-  ctx.strokeStyle = 'rgba(27, 49, 82, 0.28)';
-  ctx.lineWidth = 2.4;
-  ctx.strokeRect(42, 42, w - 84, h - 84);
+  // Subtle lithograph-style HUTECH building & pink blossoms watermark inside the frame
+  if (watermarkImg) {
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.drawImage(watermarkImg, 56, 56, w - 112, h - 112);
+    ctx.restore();
+  }
 
-  ctx.strokeStyle = 'rgba(166, 124, 46, 0.65)';
-  ctx.lineWidth = 1.6;
-  ctx.strokeRect(56, 56, w - 112, h - 112);
-
-  drawCornerDots(ctx, w, h, 56, 5, '#AD8132');
+  // Ornate thin champagne-gold guilloché diploma border
+  drawGuillocheBorder(ctx, w, h, { outerInset: 28, bandWidth: 30, period: 26 });
 
   // Top ornamental gold laurel branch
   ctx.save();
@@ -266,7 +337,14 @@ export function createInvitationCardTexture(): THREE.CanvasTexture {
   // 2x HiDPI resolution (2720x1760) for razor-sharp serif typography in WebGL
   canvas.width = 2720;
   canvas.height = 1760;
-  drawInvitationCardCanvas(canvas);
+
+  let watermarkImg: HTMLImageElement | null = null;
+  const redraw = () => {
+    drawInvitationCardCanvas(canvas, watermarkImg);
+    texture.needsUpdate = true;
+  };
+
+  drawInvitationCardCanvas(canvas, null);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -275,10 +353,16 @@ export function createInvitationCardTexture(): THREE.CanvasTexture {
   texture.needsUpdate = true;
 
   if (typeof document !== 'undefined' && document.fonts) {
-    void document.fonts.ready.then(() => {
-      drawInvitationCardCanvas(canvas);
-      texture.needsUpdate = true;
-    });
+    void document.fonts.ready.then(redraw);
+  }
+
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.onload = () => {
+      watermarkImg = img;
+      redraw();
+    };
+    img.src = './hutech-watermark.webp';
   }
 
   return texture;
@@ -898,6 +982,60 @@ export function createBokehTexture(): THREE.CanvasTexture {
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * Generates a delicate crystalline 6-point snowflake sprite texture for the Winter season.
+ */
+export function createSnowflakeTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft icy outer glow
+  const glow = ctx.createRadialGradient(c, c, 2, c, c, c * 0.85);
+  glow.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  glow.addColorStop(0.35, 'rgba(235, 246, 255, 0.5)');
+  glow.addColorStop(1, 'rgba(235, 246, 255, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+
+  // Crisp 6-branch symmetrical crystal
+  ctx.save();
+  ctx.translate(c, c);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -40);
+    ctx.stroke();
+
+    // Small V-branches
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, -20);
+    ctx.lineTo(-10, -29);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(10, -29);
+    ctx.moveTo(0, -30);
+    ctx.lineTo(-7, -37);
+    ctx.moveTo(0, -30);
+    ctx.lineTo(7, -37);
+    ctx.stroke();
+  }
+  ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

@@ -21,6 +21,7 @@ export const RsvpSection: React.FC = () => {
   const [variant, setVariant] = useState<CardVariant>('invite');
   const [cardUrl, setCardUrl] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const [error, setError] = useState('');
 
   // Restore saved state if guest already filled it out earlier
@@ -107,6 +108,8 @@ export const RsvpSection: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setDownloaded(true);
+    window.setTimeout(() => setDownloaded(false), 2000);
   };
 
   const firstName = fullName.trim().split(/\s+/).slice(-1)[0] || 'bạn';
@@ -313,45 +316,24 @@ export const RsvpSection: React.FC = () => {
               <div className="card-bottom-actions">
                 <button
                   type="button"
-                  className="card-square-btn is-outline"
+                  className="card-editorial-action"
                   onClick={() => transitionToStep(1)}
                   aria-label="Sửa tên hoặc đổi lựa chọn"
-                  title="Sửa thông tin"
                 >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
+                  Chỉnh sửa
                 </button>
+
+                <span className="card-action-dot" aria-hidden="true">
+                  ·
+                </span>
 
                 <button
                   type="button"
-                  className="card-square-btn is-solid"
+                  className={`card-editorial-action is-primary ${downloaded ? 'is-saved' : ''}`}
                   onClick={() => void handleDownload()}
                   aria-label="Tải ảnh thiệp (.png)"
-                  title="Tải ảnh thiệp"
                 >
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 3v12" />
-                    <path d="m7 10 5 5 5-5" />
-                    <path d="M5 19h14" />
-                  </svg>
+                  {downloaded ? 'Đã lưu' : 'Tải thiệp'}
                 </button>
               </div>
             )}
