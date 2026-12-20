@@ -3,41 +3,27 @@ import * as THREE from 'three';
 import { GRADUATION_CONFIG } from '../data/graduationConfig';
 import {
   createBokehTexture,
+  createCloudTextures,
+  createEnvelopeLinerTexture,
   createFlareTexture,
   createInvitationCardTexture,
   createPaperTexture,
   createPolaroidTexture,
+  createSoftShadowTexture,
   createWaxSealTextures,
 } from './textures';
+import { clamp01, lerp, smoothstep } from '../utils/math';
 
 export interface ScrollPhases {
-  /** 0..1 across the hero + envelope opening track */
   envelopeProgress: number;
-  /** 0..1 across the 4-milestone Polaroid fly-through track */
   storyProgress: number;
-  /** 0..1 from start of Save the Date to Quote */
   saveDateProgress: number;
-  /** 0..1 across the rest of the page (Quote -> Footer) */
   restProgress: number;
-  /** Overall page progress 0..1 */
   totalProgress: number;
 }
 
 interface SceneCanvasProps {
   phasesRef: React.MutableRefObject<ScrollPhases>;
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
 }
 
 export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
@@ -60,32 +46,149 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.06;
     container.appendChild(renderer.domElement);
 
     // =========================================================================
-    // LIGHTING
+    // DAYLIGHT STUDIO LIGHTING (for Ivory Editorial & Navy Academic theme)
     // =========================================================================
-    const hemiLight = new THREE.HemisphereLight('#fff4df', '#1e2230', 1.1);
+    const hemiLight = new THREE.HemisphereLight('#FFFDF8', '#D7D0C4', 1.45);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff1d6', 2.2);
-    keyLight.position.set(4.5, 5.5, 7.5);
+    const keyLight = new THREE.DirectionalLight('#FFF8EC', 1.95);
+    keyLight.position.set(4.2, 5.5, 7.5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#e8bd72', 1.65);
-    rimLight.position.set(-5.0, 2.5, -3.5);
+    const rimLight = new THREE.DirectionalLight('#E6C37B', 1.2);
+    rimLight.position.set(-5.0, 2.5, -2.5);
     scene.add(rimLight);
 
-    const warmPoint = new THREE.PointLight('#ffdca2', 1.9, 18);
-    warmPoint.position.set(0, 1.5, 4.2);
-    scene.add(warmPoint);
+    const frontFill = new THREE.PointLight('#FFF3DC', 1.25, 18);
+    frontFill.position.set(0, 1.2, 4.8);
+    scene.add(frontFill);
 
     // =========================================================================
-    // 1. PERSISTENT AMBIENT LAYER: BOKEH + STARDUST + 3D FALLING PETALS
+    // 0. SCROLL-DRIVEN BLUE SKY SHADER BACKDROP (GPU-Smooth, Zero Banding)
     // =========================================================================
+    const skyUniforms = {
+      uTopColor: { value: new THREE.Color('#B4D8F6') },
+      uMidColor: { value: new THREE.Color('#DCEFFB') },
+      uBotColor: { value: new THREE.Color('#F7FBFF') },
+      uSunColor: { value: new THREE.Color('#FFF8E6') },
+      uSunPos: { value: new THREE.Vector2(0.78, 0.82) },
+      uSunStrength: { value: 0.42 },
+    };
+
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: skyUniforms,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.9999, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTopColor;
+        uniform vec3 uMidColor;
+        uniform vec3 uBotColor;
+        uniform vec3 uSunColor;
+        uniform vec2 uSunPos;
+        uniform float uSunStrength;
+        varying vec2 vUv;
+
+        void main() {
+          float y = clamp(vUv.y, 0.0, 1.0);
+          vec3 sky = mix(uBotColor, uMidColor, smoothstep(0.0, 0.56, y));
+          sky = mix(sky, uTopColor, smoothstep(0.42, 1.0, y));
+
+          // Soft radiant morning/afternoon sun halo
+          vec2 delta = (vUv - uSunPos) * vec2(1.45, 1.0);
+          float dist = length(delta);
+          float sunGlow = exp(-dist * 2.6) * uSunStrength;
+          sky = mix(sky, uSunColor, clamp(sunGlow, 0.0, 0.65));
+
+          // Subtle micro-dither to prevent 8-bit gradient banding
+          float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+          gl_FragColor = vec4(sky + dither, 1.0);
+        }
+      `,
+    });
+    const skyQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), skyMat);
+    skyQuad.frustumCulled = false;
+    skyQuad.renderOrder = -100;
+    scene.add(skyQuad);
+
+    // Pre-allocated sky palette colors for zero-GC 60fps interpolation
+    const skyDawnTop = new THREE.Color('#B4D8F6');
+    const skyDawnMid = new THREE.Color('#DDEFFB');
+    const skyDawnBot = new THREE.Color('#F7FBFF');
+
+    const skyMiddayTop = new THREE.Color('#74B6EB');
+    const skyMiddayMid = new THREE.Color('#BBE0FA');
+    const skyMiddayBot = new THREE.Color('#EEF7FE');
+
+    const skyGoldenTop = new THREE.Color('#8CC0EC');
+    const skyGoldenMid = new THREE.Color('#D7E7F5');
+    const skyGoldenBot = new THREE.Color('#FAECD5');
+
+    const skyCloudTop = new THREE.Color('#CBE3F7');
+    const skyCloudMid = new THREE.Color('#ECF4FC');
+    const skyCloudBot = new THREE.Color('#F9FCFF');
+
+    const sunMorningCol = new THREE.Color('#FFFBF0');
+    const sunGoldenCol = new THREE.Color('#FFEAC2');
+
+    // =========================================================================
+    // 1. PERSISTENT SKY AMBIENT LAYER: 3D CLOUDS + BOKEH + SUNLIGHT MOTES + PETALS
+    // =========================================================================
+    const cloudTextures = createCloudTextures();
+    const clouds: Array<{
+      sprite: THREE.Sprite;
+      mat: THREE.SpriteMaterial;
+      baseX: number;
+      baseY: number;
+      driftSpeed: number;
+      parallax: number;
+      baseOpacity: number;
+    }> = [];
+
+    for (let i = 0; i < 16; i++) {
+      const tex = cloudTextures[i % cloudTextures.length];
+      const baseOpacity = 0.42 + Math.random() * 0.34;
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity: baseOpacity,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      const scaleW = 4.6 + Math.random() * 5.2;
+      const scaleH = scaleW * 0.62;
+      sprite.scale.set(scaleW, scaleH, 1);
+
+      const bx = (Math.random() - 0.5) * 26;
+      const by = -2.2 + Math.random() * 7.8;
+      const bz = -7 - Math.random() * 13;
+      sprite.position.set(bx, by, bz);
+      sprite.renderOrder = -50;
+      scene.add(sprite);
+
+      clouds.push({
+        sprite,
+        mat,
+        baseX: bx,
+        baseY: by,
+        driftSpeed: 0.08 + Math.random() * 0.16,
+        parallax: 1.4 + Math.random() * 2.2,
+        baseOpacity,
+      });
+    }
+
     const bokehTexture = createBokehTexture();
-    const bokehColors = ['#C5944E', '#A87C44', '#D7B06C', '#62799A', '#9A6D44'];
+    const bokehColors = ['#FFF9E8', '#F2DCAA', '#FFFFFF', '#DCEEFF', '#F5E4C3'];
     const bokehSprites: Array<{
       sprite: THREE.Sprite;
       baseX: number;
@@ -95,60 +198,58 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       amp: number;
     }> = [];
 
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 22; i++) {
       const mat = new THREE.SpriteMaterial({
         map: bokehTexture,
         color: bokehColors[i % bokehColors.length],
         transparent: true,
-        opacity: 0.14 + Math.random() * 0.24,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.16 + Math.random() * 0.16,
         depthWrite: false,
       });
       const sprite = new THREE.Sprite(mat);
-      const scale = 1.1 + Math.random() * 3.1;
+      const scale = 1.1 + Math.random() * 2.6;
       sprite.scale.set(scale, scale, 1);
       const bx = (Math.random() - 0.5) * 18;
       const by = (Math.random() - 0.5) * 11;
-      const bz = -4 - Math.random() * 14;
+      const bz = -4.5 - Math.random() * 12;
       sprite.position.set(bx, by, bz);
       scene.add(sprite);
       bokehSprites.push({
         sprite,
         baseX: bx,
         baseY: by,
-        speed: 0.18 + Math.random() * 0.32,
+        speed: 0.16 + Math.random() * 0.28,
         phase: Math.random() * Math.PI * 2,
-        amp: 0.28 + Math.random() * 0.45,
+        amp: 0.25 + Math.random() * 0.4,
       });
     }
 
-    // Starfield dust particles
-    const starCount = 460;
-    const starPositions = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      starPositions[i * 3] = (Math.random() - 0.5) * 26;
-      starPositions[i * 3 + 1] = (Math.random() - 0.5) * 16;
-      starPositions[i * 3 + 2] = -16 + Math.random() * 20;
+    // Subtle sunlit dust motes drifting in the sky breeze
+    const moteCount = 260;
+    const motePositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePositions[i * 3] = (Math.random() - 0.5) * 24;
+      motePositions[i * 3 + 1] = (Math.random() - 0.5) * 16;
+      motePositions[i * 3 + 2] = -14 + Math.random() * 17;
     }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    const starMat = new THREE.PointsMaterial({
-      color: '#F5E9D3',
-      size: 0.042,
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+    const moteMat = new THREE.PointsMaterial({
+      color: '#FFF8E2',
+      size: 0.052,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.65,
       depthWrite: false,
     });
-    const stars = new THREE.Points(starGeo, starMat);
-    scene.add(stars);
+    const motes = new THREE.Points(moteGeo, moteMat);
+    scene.add(motes);
 
-    // 3D Curved Drifting Petals (white, blush, pale champagne)
+    // 3D Curved Drifting Petals (bright ivory, warm champagne, soft sakura-blush, sunlit gold)
     const petalShape = new THREE.Shape();
     petalShape.moveTo(0, 0);
     petalShape.bezierCurveTo(0.09, 0.06, 0.11, 0.21, 0, 0.3);
     petalShape.bezierCurveTo(-0.11, 0.21, -0.09, 0.06, 0, 0);
     const petalGeo = new THREE.ShapeGeometry(petalShape, 8);
-    // Slightly curve petal vertices for 3D organic silhouette
     const pPos = petalGeo.attributes.position;
     for (let i = 0; i < pPos.count; i++) {
       const px = pPos.getX(i);
@@ -157,7 +258,7 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     }
     petalGeo.computeVertexNormals();
 
-    const petalPalette = ['#F8EFE7', '#F2D6D3', '#EEDAC0', '#FBF7F0'];
+    const petalPalette = ['#FFFFFF', '#FFF4DE', '#F5D6D2', '#F2DFB8'];
     const petals: Array<{
       mesh: THREE.Mesh;
       vy: number;
@@ -166,233 +267,288 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       swayPhase: number;
     }> = [];
 
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 34; i++) {
       const mat = new THREE.MeshStandardMaterial({
         color: petalPalette[i % petalPalette.length],
-        roughness: 0.55,
+        roughness: 0.5,
         metalness: 0.05,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.85,
       });
       const mesh = new THREE.Mesh(petalGeo, mat);
-      const s = 0.5 + Math.random() * 0.75;
+      const s = 0.48 + Math.random() * 0.68;
       mesh.scale.set(s, s, s);
       mesh.position.set(
         (Math.random() - 0.5) * 14,
         (Math.random() - 0.5) * 10,
-        -5 + Math.random() * 9.5
+        -5 + Math.random() * 9
       );
       mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       scene.add(mesh);
       petals.push({
         mesh,
-        vy: 0.28 + Math.random() * 0.35,
-        vx: (Math.random() - 0.5) * 0.2,
+        vy: 0.22 + Math.random() * 0.28,
+        vx: 0.08 + (Math.random() - 0.3) * 0.18,
         rotSpeed: new THREE.Vector3(
-          (Math.random() - 0.5) * 1.1,
-          (Math.random() - 0.5) * 1.3,
-          (Math.random() - 0.5) * 0.9
+          (Math.random() - 0.5) * 1.0,
+          (Math.random() - 0.5) * 1.2,
+          (Math.random() - 0.5) * 0.85
         ),
         swayPhase: Math.random() * Math.PI * 2,
       });
     }
 
+    const softShadowTex = createSoftShadowTexture();
+
     // =========================================================================
-    // 2. ACT 1: 3D SAGE ENVELOPE + WAX SEAL + EMERGING INVITATION CARD
+    // 2. ACT 1: HUTECH BRIGHT COBALT BLUE ENVELOPE + SUN-GOLD TRIM + RED SEAL
     // =========================================================================
     const envelopeRoot = new THREE.Group();
     scene.add(envelopeRoot);
 
-    const envW = 2.6;
-    const envH = 3.55;
+    const envW = 3.48;
+    const envH = 2.32;
     const halfW = envW / 2;
     const halfH = envH / 2;
+    const topFlapLen = envH * 0.58;
 
-    const sageOuterTex = createPaperTexture('#98A286', 12);
-    const sagePocketTex = createPaperTexture('#8D977B', 11);
-    const sageInnerTex = createPaperTexture('#F1ECE0', 8);
+    const envOuterTex = createPaperTexture('#398CD6', 8);
+    const envPocketTex = createPaperTexture('#2B7AC2', 8);
+    const linerTex = createEnvelopeLinerTexture();
 
     const envelopeBody = new THREE.Group();
     envelopeRoot.add(envelopeBody);
 
-    // Back panel of envelope
+    // Soft studio drop shadow behind the envelope
+    const envShadowMat = new THREE.MeshBasicMaterial({
+      map: softShadowTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const envShadow = new THREE.Mesh(new THREE.PlaneGeometry(envW * 1.38, envH * 1.46), envShadowMat);
+    envShadow.position.set(0.06, -0.14, -0.22);
+    envShadow.renderOrder = 0;
+    envelopeBody.add(envShadow);
+
+    // Back panel interior (bright warm cream gold-lattice liner)
     const backMat = new THREE.MeshStandardMaterial({
-      map: sageInnerTex,
-      roughness: 0.85,
+      map: linerTex,
+      roughness: 0.72,
       metalness: 0.02,
       transparent: true,
     });
     const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(envW, envH), backMat);
-    backMesh.position.z = -0.04;
+    backMesh.position.z = -0.07;
+    backMesh.renderOrder = 1;
     envelopeBody.add(backMesh);
 
-    // Subtle dark sage exterior backing
     const backOuterMat = new THREE.MeshStandardMaterial({
-      map: sageOuterTex,
-      roughness: 0.85,
+      map: envOuterTex,
+      roughness: 0.66,
       side: THREE.BackSide,
       transparent: true,
     });
     const backOuter = new THREE.Mesh(new THREE.PlaneGeometry(envW, envH), backOuterMat);
-    backOuter.position.z = -0.042;
+    backOuter.position.z = -0.075;
+    backOuter.renderOrder = 0;
     envelopeBody.add(backOuter);
 
-    // Helper for folded envelope triangles
-    const makeTriangleMesh = (
-      pts: [number, number][],
-      colorHex: string,
-      zPos: number,
-      doubleSided = false
-    ) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) {
-        shape.lineTo(pts[i][0], pts[i][1]);
-      }
-      shape.closePath();
-      const geo = new THREE.ShapeGeometry(shape);
+    // Helper for bright HUTECH blue folded pocket flaps
+    const makeFlapMesh = (shape: THREE.Shape, tintHex: string, zPos: number, order: number) => {
+      const geo = new THREE.ShapeGeometry(shape, 16);
       const mat = new THREE.MeshStandardMaterial({
-        map: sagePocketTex,
-        color: colorHex,
-        roughness: 0.82,
-        metalness: 0.03,
-        side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+        map: envPocketTex,
+        color: tintHex,
+        roughness: 0.62,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
         transparent: true,
       });
       const m = new THREE.Mesh(geo, mat);
       m.position.z = zPos;
+      m.renderOrder = order;
       return m;
     };
 
-    // Left pocket triangle
-    const leftFlap = makeTriangleMesh(
-      [
-        [-halfW, halfH],
-        [0, 0.02],
-        [-halfW, -halfH],
-      ],
-      '#C9D1B9',
-      0.045
-    );
+    // Left pocket wing
+    const leftShape = new THREE.Shape();
+    leftShape.moveTo(-halfW, -halfH);
+    leftShape.lineTo(-0.08, 0.04);
+    leftShape.lineTo(-halfW, halfH);
+    leftShape.closePath();
+    const leftFlap = makeFlapMesh(leftShape, '#E4F1FD', 0.06, 4);
     envelopeBody.add(leftFlap);
 
-    // Right pocket triangle
-    const rightFlap = makeTriangleMesh(
-      [
-        [halfW, halfH],
-        [halfW, -halfH],
-        [0, 0.02],
-      ],
-      '#BEC7AE',
-      0.046
-    );
+    // Right pocket wing
+    const rightShape = new THREE.Shape();
+    rightShape.moveTo(halfW, -halfH);
+    rightShape.lineTo(halfW, halfH);
+    rightShape.lineTo(0.08, 0.04);
+    rightShape.closePath();
+    const rightFlap = makeFlapMesh(rightShape, '#D6E8FA', 0.065, 4);
     envelopeBody.add(rightFlap);
 
-    // Bottom pocket triangle
-    const bottomFlap = makeTriangleMesh(
-      [
-        [-halfW, -halfH],
-        [halfW, -halfH],
-        [0, 0.16],
-      ],
-      '#D6DEC7',
-      0.055
-    );
+    // Bottom pocket flap with executive curved crest
+    const bottomShape = new THREE.Shape();
+    bottomShape.moveTo(-halfW, -halfH);
+    bottomShape.lineTo(halfW, -halfH);
+    bottomShape.lineTo(0.32, 0.08);
+    bottomShape.quadraticCurveTo(0, 0.16, -0.32, 0.08);
+    bottomShape.closePath();
+    const bottomFlap = makeFlapMesh(bottomShape, '#F5FAFF', 0.075, 5);
     envelopeBody.add(bottomFlap);
 
-    // Thin fold crease lines for crisp tactile definition
+    // Crisp HUTECH Sun-Gold fold crease lines
     const creaseMat = new THREE.LineBasicMaterial({
-      color: '#5C654E',
+      color: '#F2BC38',
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.85,
     });
-    const creasePoints = [
-      new THREE.Vector3(-halfW, -halfH, 0.06),
-      new THREE.Vector3(0, 0.16, 0.06),
-      new THREE.Vector3(halfW, -halfH, 0.06),
+    const bottomCreasePts = [
+      new THREE.Vector3(-halfW, -halfH, 0.082),
+      new THREE.Vector3(-0.32, 0.08, 0.082),
+      new THREE.Vector3(0, 0.12, 0.082),
+      new THREE.Vector3(0.32, 0.08, 0.082),
+      new THREE.Vector3(halfW, -halfH, 0.082),
     ];
-    const bottomCrease = new THREE.Line(new THREE.BufferGeometry().setFromPoints(creasePoints), creaseMat);
+    const bottomCrease = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(bottomCreasePts),
+      creaseMat
+    );
+    bottomCrease.renderOrder = 6;
     envelopeBody.add(bottomCrease);
 
-    // Top Hinged Flap (pivots around y = +halfH)
+    // Top Hinged Flap with smooth die-cut rounded V-tip
     const topFlapPivot = new THREE.Group();
-    topFlapPivot.position.set(0, halfH, 0.065);
+    topFlapPivot.position.set(0, halfH, 0.088);
     envelopeBody.add(topFlapPivot);
 
     const topFlapShape = new THREE.Shape();
     topFlapShape.moveTo(-halfW, 0);
+    topFlapShape.lineTo(-0.24, -topFlapLen + 0.14);
+    topFlapShape.quadraticCurveTo(0, -topFlapLen - 0.04, 0.24, -topFlapLen + 0.14);
     topFlapShape.lineTo(halfW, 0);
-    topFlapShape.lineTo(0, -halfH - 0.12);
     topFlapShape.closePath();
 
     const topFlapOuterMat = new THREE.MeshStandardMaterial({
-      map: sageOuterTex,
-      color: '#DCE4CE',
-      roughness: 0.78,
-      metalness: 0.03,
+      map: envOuterTex,
+      color: '#FFFFFF',
+      roughness: 0.58,
+      metalness: 0.04,
       transparent: true,
     });
     const topFlapInnerMat = new THREE.MeshStandardMaterial({
-      map: sageInnerTex,
-      color: '#F5EFE2',
-      roughness: 0.85,
+      map: linerTex,
+      color: '#FFFFFF',
+      roughness: 0.72,
       side: THREE.BackSide,
       transparent: true,
     });
 
-    const topFlapOuter = new THREE.Mesh(new THREE.ShapeGeometry(topFlapShape), topFlapOuterMat);
-    const topFlapInner = new THREE.Mesh(new THREE.ShapeGeometry(topFlapShape), topFlapInnerMat);
-    topFlapInner.position.z = -0.004;
+    const topFlapGeo = new THREE.ShapeGeometry(topFlapShape, 20);
+    const topFlapOuter = new THREE.Mesh(topFlapGeo, topFlapOuterMat);
+    topFlapOuter.renderOrder = 7;
+    const topFlapInner = new THREE.Mesh(topFlapGeo, topFlapInnerMat);
+    topFlapInner.position.z = -0.005;
+    topFlapInner.renderOrder = 2;
     topFlapPivot.add(topFlapOuter);
     topFlapPivot.add(topFlapInner);
 
-    // 3D Crimson Wax Seal attached to the tip of the top flap
+    // Gold hairline trim tracing the rounded V-tip of the top flap
+    const topTrimCurve = new THREE.CurvePath<THREE.Vector3>();
+    topTrimCurve.add(
+      new THREE.LineCurve3(
+        new THREE.Vector3(-halfW, 0, 0.006),
+        new THREE.Vector3(-0.24, -topFlapLen + 0.14, 0.006)
+      )
+    );
+    topTrimCurve.add(
+      new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(-0.24, -topFlapLen + 0.14, 0.006),
+        new THREE.Vector3(0, -topFlapLen - 0.04, 0.006),
+        new THREE.Vector3(0.24, -topFlapLen + 0.14, 0.006)
+      )
+    );
+    topTrimCurve.add(
+      new THREE.LineCurve3(
+        new THREE.Vector3(0.24, -topFlapLen + 0.14, 0.006),
+        new THREE.Vector3(halfW, 0, 0.006)
+      )
+    );
+    const topFlapTrim = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(topTrimCurve.getPoints(28)),
+      creaseMat
+    );
+    topFlapTrim.renderOrder = 8;
+    topFlapPivot.add(topFlapTrim);
+
+    // 3D Embossed HUTECH Crimson-Red Wax Seal ("TT") perched at the rounded flap tip
     const { map: waxMap, bumpMap: waxBump } = createWaxSealTextures();
-    const waxGeo = new THREE.CylinderGeometry(0.32, 0.34, 0.055, 36);
+    const waxGeo = new THREE.CylinderGeometry(0.29, 0.31, 0.055, 36);
     waxGeo.rotateX(Math.PI / 2);
     const waxMat = new THREE.MeshStandardMaterial({
       map: waxMap,
       bumpMap: waxBump,
-      bumpScale: 0.04,
-      roughness: 0.32,
-      metalness: 0.08,
-      emissive: new THREE.Color('#FF6B35'),
+      bumpScale: 0.045,
+      roughness: 0.28,
+      metalness: 0.12,
+      emissive: new THREE.Color('#FF5A4E'),
       emissiveIntensity: 0,
       transparent: true,
     });
     const waxSeal = new THREE.Mesh(waxGeo, waxMat);
-    waxSeal.position.set(0, -halfH + 0.05, 0.035);
+    waxSeal.position.set(0, -topFlapLen + 0.08, 0.036);
+    waxSeal.renderOrder = 9;
     topFlapPivot.add(waxSeal);
 
-    // Wax seal glow sprite (illuminates right before breaking the seal)
     const flareTexture = createFlareTexture();
     const sealGlowMat = new THREE.SpriteMaterial({
       map: flareTexture,
-      color: '#FFAE66',
+      color: '#F3CB72',
       transparent: true,
       opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const sealGlow = new THREE.Sprite(sealGlowMat);
-    sealGlow.scale.set(1.8, 1.8, 1);
-    sealGlow.position.set(0, -halfH + 0.05, 0.09);
+    sealGlow.scale.set(1.55, 1.55, 1);
+    sealGlow.position.set(0, -topFlapLen + 0.08, 0.09);
+    sealGlow.renderOrder = 10;
     topFlapPivot.add(sealGlow);
 
-    // 3D Invitation Card tucked inside the envelope
-    const cardTexture = createInvitationCardTexture();
-    const cardMat = new THREE.MeshStandardMaterial({
-      map: cardTexture,
-      roughness: 0.65,
-      metalness: 0.06,
+    // 3D Landscape Porcelain-White Invitation Card + Soft Shadow Group
+    const cardGroup = new THREE.Group();
+    cardGroup.position.set(0, -0.02, 0.0);
+    envelopeRoot.add(cardGroup);
+
+    const cardW = 3.2;
+    const cardH = 2.08;
+
+    const cardShadowMat = new THREE.MeshBasicMaterial({
+      map: softShadowTex,
       transparent: true,
+      opacity: 0,
+      depthWrite: false,
     });
-    const cardMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.38, 3.22), cardMat);
-    cardMesh.position.set(0, -0.02, 0.01);
-    envelopeRoot.add(cardMesh);
+    const cardShadow = new THREE.Mesh(new THREE.PlaneGeometry(cardW * 1.32, cardH * 1.42), cardShadowMat);
+    cardShadow.position.set(0.05, -0.1, -0.14);
+    cardShadow.renderOrder = 2;
+    cardGroup.add(cardShadow);
+
+    const cardTexture = createInvitationCardTexture();
+    cardTexture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+    const cardMat = new THREE.MeshBasicMaterial({
+      map: cardTexture,
+      transparent: true,
+      toneMapped: false,
+    });
+    const cardMesh = new THREE.Mesh(new THREE.PlaneGeometry(cardW, cardH), cardMat);
+    cardMesh.renderOrder = 3;
+    cardGroup.add(cardMesh);
 
     const envelopeFadeMaterials: THREE.Material[] = [
+      envShadowMat,
       backMat,
       backOuterMat,
       leftFlap.material as THREE.Material,
@@ -405,14 +561,16 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     ];
 
     // =========================================================================
-    // 3. ACT 2: 3D Z-DEPTH POLAROID MEMORY TUNNEL
+    // 3. ACT 2: 3D Z-DEPTH POLAROID MEMORY TUNNEL (with soft gallery shadows)
     // =========================================================================
     const polaroidGroup = new THREE.Group();
     scene.add(polaroidGroup);
 
     const polaroidMeshes: Array<{
-      mesh: THREE.Mesh;
-      mat: THREE.MeshStandardMaterial;
+      group: THREE.Group;
+      mat: THREE.MeshBasicMaterial;
+      sideMat: THREE.MeshStandardMaterial;
+      shadowMat: THREE.MeshBasicMaterial;
       baseX: number;
       baseY: number;
       baseZ: number;
@@ -420,40 +578,62 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       baseRotY: number;
     }> = [];
 
+    const POLAROID_SPACING = 6.2;
+    const xStaggerPattern = [-1.05, 1.05, -0.72, 0.96, -1.15, 0.82, -0.88, 0.98];
+    const yStaggerPattern = [0.16, -0.1, 0.22, -0.14, 0.08, 0.2, -0.12, 0.14];
+
     GRADUATION_CONFIG.milestones.forEach((m, index) => {
+      const pGroup = new THREE.Group();
+
+      const shadowMat = new THREE.MeshBasicMaterial({
+        map: softShadowTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.65, 3.15), shadowMat);
+      shadowPlane.position.set(0.06, -0.1, -0.06);
+      pGroup.add(shadowPlane);
+
       const tex = createPolaroidTexture(m);
-      const mat = new THREE.MeshStandardMaterial({
+      tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+      const mat = new THREE.MeshBasicMaterial({
         map: tex,
-        roughness: 0.45,
-        metalness: 0.05,
         transparent: true,
         opacity: 0,
+        toneMapped: false,
       });
-      // Slight 3D slab so edges feel physical
-      const geo = new THREE.BoxGeometry(2.05, 2.48, 0.035);
       const sideMat = new THREE.MeshStandardMaterial({
-        color: '#E7DFD0',
-        roughness: 0.6,
+        color: '#E5DDD0',
+        roughness: 0.55,
         transparent: true,
         opacity: 0,
       });
-      const mesh = new THREE.Mesh(geo, [sideMat, sideMat, sideMat, sideMat, mat, sideMat]);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(2.05, 2.48, 0.035), [
+        sideMat,
+        sideMat,
+        sideMat,
+        sideMat,
+        mat,
+        sideMat,
+      ]);
+      pGroup.add(slab);
 
-      // Alternate left / right opposite the HTML story card
-      const isCardRight = m.side === 'right';
-      const bx = isCardRight ? -1.45 : 1.45;
-      const by = (index % 2 === 0 ? 0.14 : -0.1) + 0.05;
-      const bz = -index * 7.8;
-      const rotZ = isCardRight ? -0.065 : 0.065;
-      const rotY = isCardRight ? 0.14 : -0.14;
+      const bx = xStaggerPattern[index % xStaggerPattern.length];
+      const by = yStaggerPattern[index % yStaggerPattern.length];
+      const bz = -index * POLAROID_SPACING;
+      const rotZ = bx < 0 ? -0.065 : 0.065;
+      const rotY = bx < 0 ? 0.12 : -0.12;
 
-      mesh.position.set(bx, by, bz);
-      mesh.rotation.set(0.02, rotY, rotZ);
-      polaroidGroup.add(mesh);
+      pGroup.position.set(bx, by, bz);
+      pGroup.rotation.set(0.02, rotY, rotZ);
+      polaroidGroup.add(pGroup);
 
       polaroidMeshes.push({
-        mesh,
+        group: pGroup,
         mat,
+        sideMat,
+        shadowMat,
         baseX: bx,
         baseY: by,
         baseZ: bz,
@@ -462,121 +642,174 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       });
     });
 
+    const polaroidTravelEndZ =
+      Math.max(0, GRADUATION_CONFIG.milestones.length - 1) * POLAROID_SPACING + 6.8;
+
     // =========================================================================
-    // 4. ACT 3+: 3D GRADUATION CENTERPIECE (LUXURY MORTARBOARD + GOLD RINGS)
+    // 4. ACT 3+: 3D ORIGAMI PAPER PLANE + FLOWING SKY FLIGHT TRAIL
     // =========================================================================
-    const emblemGroup = new THREE.Group();
-    scene.add(emblemGroup);
+    const planeGroup = new THREE.Group();
+    planeGroup.visible = false;
+    scene.add(planeGroup);
 
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: '#E5BE73',
-      metalness: 0.92,
-      roughness: 0.18,
-      emissive: '#3D2A0C',
-      emissiveIntensity: 0.25,
+    // Inner model group so we can apply natural banking roll cleanly after lookAt()
+    const planeModel = new THREE.Group();
+    planeGroup.add(planeModel);
+
+    const makeFoldedTriangles = (
+      positions: number[],
+      colorHex: string,
+      roughness = 0.48
+    ): { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial } => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      return { mesh, mat };
+    };
+
+    // Classic sleek dart origami coordinates (nose at +Z, wings along ±X, keel downward -Y)
+    const nose = [0, 0.02, 1.05];
+    const wingL = [-0.88, 0.14, -0.82];
+    const wingR = [0.88, 0.14, -0.82];
+    const innerL = [-0.14, 0.05, -0.76];
+    const innerR = [0.14, 0.05, -0.76];
+    const keelTail = [0, -0.28, -0.66];
+
+    // Left & right sunlit porcelain-white upper wings
+    const wingsObj = makeFoldedTriangles(
+      [...nose, ...wingL, ...innerL, ...nose, ...innerR, ...wingR],
+      '#FFFFFF',
+      0.42
+    );
+    planeModel.add(wingsObj.mesh);
+
+    // Left & right folded center keel (cool sky-pearl shading for sharp 3D origami contrast)
+    const keelObj = makeFoldedTriangles(
+      [...nose, ...innerL, ...keelTail, ...nose, ...keelTail, ...innerR],
+      '#D6E3F2',
+      0.56
+    );
+    planeModel.add(keelObj.mesh);
+
+    // Crisp brushed-gold leading edge trim along wing edges
+    const planeGoldTrimMat = new THREE.LineBasicMaterial({
+      color: '#C99B3E',
       transparent: true,
       opacity: 0,
     });
+    const wingEdgePts = [
+      new THREE.Vector3(...wingL),
+      new THREE.Vector3(...nose),
+      new THREE.Vector3(...wingR),
+    ];
+    const wingEdgeLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(wingEdgePts),
+      planeGoldTrimMat
+    );
+    planeModel.add(wingEdgeLine);
 
-    const roseGoldMat = new THREE.MeshStandardMaterial({
-      color: '#D8A88C',
-      metalness: 0.88,
-      roughness: 0.22,
-      emissive: '#2D1A12',
-      emissiveIntensity: 0.2,
+    // Academic-navy inner crease accent so the paper plane pops even over pure-white clouds
+    const planeNavyCreaseMat = new THREE.LineBasicMaterial({
+      color: '#1C3254',
       transparent: true,
       opacity: 0,
     });
+    const creaseLinePts = [
+      new THREE.Vector3(...nose),
+      new THREE.Vector3(...innerL),
+      new THREE.Vector3(...nose),
+      new THREE.Vector3(...innerR),
+      new THREE.Vector3(...nose),
+      new THREE.Vector3(...keelTail),
+      new THREE.Vector3(...wingL),
+      new THREE.Vector3(...innerL),
+      new THREE.Vector3(...innerL),
+      new THREE.Vector3(...keelTail),
+      new THREE.Vector3(...keelTail),
+      new THREE.Vector3(...innerR),
+      new THREE.Vector3(...innerR),
+      new THREE.Vector3(...wingR),
+    ];
+    const planeCreaseLines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(creaseLinePts),
+      planeNavyCreaseMat
+    );
+    planeModel.add(planeCreaseLines);
 
-    const obsidianCapMat = new THREE.MeshStandardMaterial({
-      color: '#191B22',
-      metalness: 0.35,
-      roughness: 0.38,
-      emissive: '#0B0C10',
-      emissiveIntensity: 0.25,
-      transparent: true,
-      opacity: 0,
-    });
-
-    // Interlocking Gold Halo Ring (reminiscent of the luxury rings in the video!)
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.052, 28, 96), goldMat);
-    outerRing.rotation.set(Math.PI * 0.18, Math.PI * 0.15, 0);
-    emblemGroup.add(outerRing);
-
-    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.042, 28, 96), roseGoldMat);
-    innerRing.rotation.set(Math.PI * 0.48, -Math.PI * 0.22, 0.3);
-    emblemGroup.add(innerRing);
-
-    // Sculpted 3D Graduation Mortarboard floating elegantly at the center of the rings
-    const capGroup = new THREE.Group();
-    emblemGroup.add(capGroup);
-
-    // Square mortarboard top plate (rotated 45 deg like a diamond)
-    const boardGeo = new THREE.BoxGeometry(0.95, 0.048, 0.95);
-    const boardMesh = new THREE.Mesh(boardGeo, obsidianCapMat);
-    boardMesh.position.y = 0.22;
-    boardMesh.rotation.y = Math.PI / 4;
-    capGroup.add(boardMesh);
-
-    // Thin gold bevel frame along mortarboard edge
-    const boardRimGeo = new THREE.BoxGeometry(0.985, 0.02, 0.985);
-    const boardRim = new THREE.Mesh(boardRimGeo, goldMat);
-    boardRim.position.y = 0.22;
-    boardRim.rotation.y = Math.PI / 4;
-    capGroup.add(boardRim);
-
-    // Fitted skullcap crown beneath board
-    const crownGeo = new THREE.CylinderGeometry(0.32, 0.38, 0.28, 32);
-    const crownMesh = new THREE.Mesh(crownGeo, obsidianCapMat);
-    crownMesh.position.y = 0.06;
-    capGroup.add(crownMesh);
-
-    // Gold band at bottom of crown
-    const crownBand = new THREE.Mesh(new THREE.TorusGeometry(0.375, 0.016, 16, 48), goldMat);
-    crownBand.rotation.x = Math.PI / 2;
-    crownBand.position.y = -0.065;
-    capGroup.add(crownBand);
-
-    // Gold center button on top of mortarboard
-    const buttonMesh = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 20), goldMat);
-    buttonMesh.scale.set(1, 0.55, 1);
-    buttonMesh.position.y = 0.255;
-    capGroup.add(buttonMesh);
-
-    // Gold tassel cord & drop
-    const tasselPivot = new THREE.Group();
-    tasselPivot.position.set(0, 0.255, 0);
-    capGroup.add(tasselPivot);
-
-    const cordCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.35, -0.01, 0.22),
-      new THREE.Vector3(0.54, -0.05, 0.14),
-      new THREE.Vector3(0.56, -0.34, 0.12),
+    // Graceful sweeping sky flight path (from deep left after "Và giờ đây..." -> above Date -> right guide)
+    const flightSpline = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-4.6, -0.35, -4.6),
+      new THREE.Vector3(-1.55, 1.38, -0.7),
+      new THREE.Vector3(0.08, 1.15, 1.05),
+      new THREE.Vector3(1.85, 1.48, 0.25),
+      new THREE.Vector3(2.65, 0.62, -0.25),
+      new THREE.Vector3(2.2, -0.18, -0.05),
+      new THREE.Vector3(2.7, 0.92, -0.45),
     ]);
-    const cordMesh = new THREE.Mesh(new THREE.TubeGeometry(cordCurve, 24, 0.014, 10, false), goldMat);
-    tasselPivot.add(cordMesh);
 
-    const tasselBell = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.16, 16), goldMat);
-    tasselBell.position.set(0.56, -0.41, 0.12);
-    tasselPivot.add(tasselBell);
+    // Tapered silky vapor/gold contrail ribbon trailing behind the plane
+    const TRAIL_SAMPLES = 44;
+    const trailPositions = new Float32Array(TRAIL_SAMPLES * 2 * 3);
+    const trailColors = new Float32Array(TRAIL_SAMPLES * 2 * 4);
+    const trailIndices: number[] = [];
+    for (let i = 0; i < TRAIL_SAMPLES - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      trailIndices.push(a, b, c, b, d, c);
+    }
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    trailGeo.setAttribute('color', new THREE.BufferAttribute(trailColors, 4));
+    trailGeo.setIndex(trailIndices);
 
-    // Specular star glint on top of the gold ring
-    const emblemFlareMat = new THREE.SpriteMaterial({
-      map: flareTexture,
-      color: '#FFF2CC',
+    const trailMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
       transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const emblemFlare = new THREE.Sprite(emblemFlareMat);
-    emblemFlare.scale.set(1.35, 1.35, 1);
-    emblemFlare.position.set(0.42, 0.72, 0.45);
-    emblemGroup.add(emblemFlare);
+    const trailMesh = new THREE.Mesh(trailGeo, trailMat);
+    trailMesh.visible = false;
+    scene.add(trailMesh);
+
+    // Crisp dotted antique-gold flight arc spine for signature paper-plane charm
+    const trailLinePositions = new Float32Array(TRAIL_SAMPLES * 3);
+    const trailLineGeo = new THREE.BufferGeometry();
+    trailLineGeo.setAttribute('position', new THREE.BufferAttribute(trailLinePositions, 3));
+    const trailLineMat = new THREE.LineDashedMaterial({
+      color: '#B58934',
+      dashSize: 0.14,
+      gapSize: 0.1,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const trailLine = new THREE.Line(trailLineGeo, trailLineMat);
+    trailLine.visible = false;
+    scene.add(trailLine);
+
+    // Scratch vectors for zero-GC per-frame plane flight calculation
+    const tmpPos = new THREE.Vector3();
+    const tmpNext = new THREE.Vector3();
+    const tmpPrev = new THREE.Vector3();
+    const tmpTan = new THREE.Vector3();
+    const tmpSide = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
 
     // =========================================================================
-    // RESIZE & MOUSE PARALLAX
+    // RESIZE & POINTER PARALLAX
     // =========================================================================
     const pointer = { x: 0, y: 0, targetX: 0, targetY: 0 };
 
@@ -601,7 +834,6 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
     const clock = new THREE.Clock();
     let rafId = 0;
 
-    // Smoothed phase values to ensure silky motion even with discrete mouse wheel ticks
     const smooth: ScrollPhases = {
       envelopeProgress: 0,
       storyProgress: 0,
@@ -626,27 +858,67 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       pointer.x = lerp(pointer.x, pointer.targetX, 1 - Math.exp(-4 * dt));
       pointer.y = lerp(pointer.y, pointer.targetY, 1 - Math.exp(-4 * dt));
 
-      const isMobile = window.innerWidth < 840;
+      const isMobile = window.innerWidth < 760;
 
-      // Subtle camera breathing & pointer parallax
-      camera.position.x = pointer.x * 0.22;
-      camera.position.y = pointer.y * 0.14;
+      camera.position.x = pointer.x * 0.2;
+      camera.position.y = pointer.y * 0.12;
       camera.lookAt(0, 0, 0);
 
-      // 1. Animate ambient bokeh, stars & drifting petals
+      // 0. Scroll-Driven Sky Color Journey: Dawn Mist -> Radiant Blue -> Golden Afternoon -> Cloud White
+      const toMidday = smoothstep(0.0, 0.22, smooth.storyProgress);
+      const toGolden = smoothstep(0.76, 1.0, smooth.storyProgress);
+      const toCloudWhite = smoothstep(0.55, 1.0, smooth.saveDateProgress);
+
+      skyUniforms.uTopColor.value
+        .copy(skyDawnTop)
+        .lerp(skyMiddayTop, toMidday)
+        .lerp(skyGoldenTop, toGolden)
+        .lerp(skyCloudTop, toCloudWhite);
+
+      skyUniforms.uMidColor.value
+        .copy(skyDawnMid)
+        .lerp(skyMiddayMid, toMidday)
+        .lerp(skyGoldenMid, toGolden)
+        .lerp(skyCloudMid, toCloudWhite);
+
+      skyUniforms.uBotColor.value
+        .copy(skyDawnBot)
+        .lerp(skyMiddayBot, toMidday)
+        .lerp(skyGoldenBot, toGolden)
+        .lerp(skyCloudBot, toCloudWhite);
+
+      skyUniforms.uSunColor.value
+        .copy(sunMorningCol)
+        .lerp(sunGoldenCol, toGolden * (1 - toCloudWhite * 0.7));
+      skyUniforms.uSunPos.value.set(
+        lerp(0.78, 0.5, toGolden * (1 - toCloudWhite)),
+        lerp(0.84, 0.72, toGolden)
+      );
+      skyUniforms.uSunStrength.value = lerp(0.4, 0.62, toGolden * (1 - toCloudWhite));
+
+      // 1. Animate 3D drifting clouds, bokeh, sunlit motes & petals
+      const cloudSoften = lerp(1.0, 0.52, toCloudWhite);
+      for (const c of clouds) {
+        const driftedX = ((c.baseX + elapsed * c.driftSpeed + 15) % 30) - 15;
+        c.sprite.position.x = driftedX + pointer.x * 0.35;
+        c.sprite.position.y = c.baseY + smooth.totalProgress * c.parallax * 0.9;
+        if (c.sprite.position.y > 7.8) c.sprite.position.y -= 11.5;
+        c.mat.opacity = c.baseOpacity * cloudSoften;
+      }
+
       for (const b of bokehSprites) {
         b.sprite.position.x = b.baseX + Math.sin(elapsed * b.speed + b.phase) * b.amp;
         b.sprite.position.y =
-          b.baseY + Math.cos(elapsed * b.speed * 0.8 + b.phase) * b.amp + smooth.totalProgress * 2.2;
+          b.baseY + Math.cos(elapsed * b.speed * 0.8 + b.phase) * b.amp + smooth.totalProgress * 2.0;
         if (b.sprite.position.y > 7.5) b.sprite.position.y -= 15;
       }
 
-      stars.rotation.y = elapsed * 0.015;
-      stars.position.y = smooth.totalProgress * 1.4;
+      motes.rotation.y = elapsed * 0.012;
+      motes.position.y = smooth.totalProgress * 1.2;
 
       for (const p of petals) {
         p.mesh.position.y -= p.vy * dt;
-        p.mesh.position.x += (p.vx + Math.sin(elapsed * 0.9 + p.swayPhase) * 0.25) * dt;
+        p.mesh.position.x += (p.vx + Math.sin(elapsed * 0.9 + p.swayPhase) * 0.22) * dt;
         p.mesh.rotation.x += p.rotSpeed.x * dt;
         p.mesh.rotation.y += p.rotSpeed.y * dt;
         p.mesh.rotation.z += p.rotSpeed.z * dt;
@@ -657,142 +929,213 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
         }
       }
 
-      // 2. ACT 1 — ENVELOPE & CARD CHOREOGRAPHY
+      // 2. ACT 1 — LANDSCAPE NAVY ENVELOPE & CARD CHOREOGRAPHY
       const ep = smooth.envelopeProgress;
       const envVisible = ep < 0.99;
       envelopeRoot.visible = envVisible;
 
       if (envVisible) {
-        const centerT = smoothstep(0.0, 0.18, ep);
-        const sealGlowT = smoothstep(0.1, 0.22, ep) * (1 - smoothstep(0.24, 0.34, ep));
-        const flapOpenT = smoothstep(0.2, 0.44, ep);
-        const cardRiseT = smoothstep(0.36, 0.66, ep);
-        const envDropT = smoothstep(0.56, 0.78, ep);
-        const cardHandOffT = smoothstep(0.72, 0.88, ep); // Crossfades to razor-sharp HTML invitation card
-        const cardExitT = smoothstep(0.88, 1.0, ep);
+        const alignT = smoothstep(0.0, 0.14, ep);
+        const sealGlowT = smoothstep(0.08, 0.2, ep) * (1 - smoothstep(0.22, 0.3, ep));
+        const sealPopT = smoothstep(0.2, 0.3, ep);
+        const flapOpenT = smoothstep(0.22, 0.44, ep);
+        const cardExtractT = smoothstep(0.42, 0.68, ep);
+        const envDropT = smoothstep(0.44, 0.72, ep);
+        const cardForwardT = smoothstep(0.64, 0.8, ep);
+        const cardExitT = smoothstep(0.85, 1.0, ep);
 
-        const restX = isMobile ? 0 : 1.35;
-        envelopeRoot.position.x = lerp(restX, 0, centerT);
-        envelopeRoot.position.y = Math.sin(elapsed * 1.1) * 0.06 * (1 - cardRiseT);
-        envelopeRoot.rotation.z = lerp(-0.045, 0, centerT);
-        envelopeRoot.rotation.y = lerp(-0.14, 0, centerT) + pointer.x * 0.06 * (1 - cardHandOffT);
-        envelopeRoot.rotation.x = pointer.y * 0.04 * (1 - cardHandOffT);
+        const responsiveBaseScale = isMobile ? 0.68 : 1.0;
+        envelopeRoot.scale.setScalar(responsiveBaseScale);
 
-        // Seal illuminates and pops off cleanly as flap starts opening
-        waxMat.emissiveIntensity = sealGlowT * 1.9;
-        sealGlowMat.opacity = sealGlowT * 0.95;
-        const sealScale = 1 + sealGlowT * 0.18 - smoothstep(0.25, 0.36, ep) * 1.0;
+        const openDip = -0.32 * flapOpenT * (1 - envDropT);
+        const idleFloat = Math.sin(elapsed * 1.1) * 0.05 * (1 - flapOpenT);
+        envelopeRoot.position.x = 0;
+        envelopeRoot.position.y = idleFloat + openDip;
+        envelopeRoot.rotation.z = lerp(-0.032, 0, alignT);
+        envelopeRoot.rotation.y = lerp(-0.08, 0, alignT) + pointer.x * 0.055 * (1 - cardExitT);
+        envelopeRoot.rotation.x = pointer.y * 0.035 * (1 - cardExitT);
+
+        // Antique gold wax seal illuminates and dissolves right before flap lifts
+        waxMat.emissiveIntensity = sealGlowT * 1.4;
+        sealGlowMat.opacity = sealGlowT * 0.85;
+        const sealScale = (1 + sealGlowT * 0.16) * (1 - sealPopT);
         waxSeal.scale.setScalar(Math.max(0.001, sealScale));
         waxSeal.visible = sealScale > 0.02;
 
-        // Top flap hinges upward open
-        topFlapPivot.rotation.x = -flapOpenT * Math.PI * 0.94;
+        // Top flap smoothly hinges open & settles coplanar with back panel strictly behind card
+        topFlapPivot.rotation.x = -flapOpenT * Math.PI * 1.03;
+        topFlapPivot.position.z = lerp(0.088, -0.072, smoothstep(0.32, 0.72, flapOpenT));
+        const flapBehind = flapOpenT > 0.5;
+        topFlapOuter.renderOrder = flapBehind ? 1 : 7;
+        topFlapTrim.renderOrder = flapBehind ? 1 : 8;
 
-        // Envelope body drops away smoothly once card rises
-        envelopeBody.position.y = -envDropT * 3.8;
-        envelopeBody.position.z = -envDropT * 1.6;
-        const envOpacity = 1 - smoothstep(0.62, 0.8, ep);
+        // Envelope slides cleanly straight down along Y (z stays 0 so flaps NEVER slice the card!)
+        envelopeBody.position.y = -envDropT * 4.4;
+        envelopeBody.position.z = 0;
+        const envOpacity = 1 - smoothstep(0.58, 0.74, ep);
         for (const m of envelopeFadeMaterials) {
-          m.opacity = m === creaseMat ? envOpacity * 0.38 : envOpacity;
+          if (m === creaseMat) {
+            m.opacity = envOpacity * 0.55;
+          } else if (m === envShadowMat) {
+            m.opacity = envOpacity * 0.82;
+          } else {
+            m.opacity = envOpacity;
+          }
         }
+        envelopeBody.visible = envOpacity > 0.01;
 
-        // Invitation card stays strictly tucked inside the envelope pocket (z = 0.01)
-        // while sliding upward out of the opening, then glides forward as envelope drops away.
-        const slideOutT = smoothstep(0.36, 0.58, ep);
-        const presentT = smoothstep(0.56, 0.76, ep);
-        const cardScale = isMobile ? lerp(0.92, 0.98, presentT) : lerp(0.98, 1.12, presentT);
-        cardMesh.scale.setScalar(cardScale);
-        cardMesh.position.y = lerp(-0.02, 1.95, slideOutT) - presentT * 1.95;
-        cardMesh.position.z = lerp(0.01, 0.65, presentT) - cardExitT * 1.2;
-        // Fade 3D card out smoothly as the razor-sharp HTML invitation card takes over
-        cardMat.opacity = (1 - cardHandOffT) * (1 - cardExitT);
+        // Porcelain invitation card rises gently into center focus & reveals its soft studio shadow
+        const cardLiftArc = Math.sin(cardExtractT * Math.PI) * 0.28;
+        const cardScale = lerp(0.98, 1.18, cardForwardT);
+        cardGroup.scale.setScalar(cardScale);
+        cardGroup.position.y = lerp(-0.02, 0.0, cardExtractT) + cardLiftArc + cardExitT * 0.6;
+        cardGroup.position.z = lerp(0.0, 0.72, cardForwardT) - cardExitT * 1.5;
+        cardMat.opacity = 1 - cardExitT;
+        cardShadowMat.opacity = smoothstep(0.58, 0.76, ep) * 0.85 * (1 - cardExitT);
       }
 
-      // 3. ACT 2 — 3D POLAROID TUNNEL CHOREOGRAPHY
+      // 3. ACT 2 — 3D POLAROID TUNNEL (Silky zero-pop depth emergence between the two interludes)
       const sp = smooth.storyProgress;
-      const storyActive = sp > 0.005 && sp < 0.995;
-      polaroidGroup.visible = storyActive;
+      const windowAlpha = smoothstep(0.11, 0.19, sp) * (1 - smoothstep(0.82, 0.88, sp));
+      const polaroidWindowActive = windowAlpha > 0.002;
+      polaroidGroup.visible = polaroidWindowActive;
 
-      if (storyActive) {
-        // Camera travel distance along Z: covers all 4 polaroids spaced 7.8 units apart
-        const travelZ = lerp(-4.5, 29.5, sp);
+      if (polaroidWindowActive) {
+        const pt = clamp01((sp - 0.12) / 0.72);
+        // Dynamically scales travel distance for any number of Polaroids (zero pop at start or end!)
+        const travelZ = lerp(-21.0, polaroidTravelEndZ, pt);
         polaroidMeshes.forEach((p, idx) => {
           const z = p.baseZ + travelZ;
-          p.mesh.position.z = z;
+          p.group.position.z = z;
 
-          // Responsive horizontal offset on smaller viewports
           const xScale = isMobile ? 0.35 : 1.0;
-          p.mesh.position.x = p.baseX * xScale;
-          p.mesh.position.y = p.baseY + Math.sin(elapsed * 0.9 + idx * 1.4) * 0.07;
+          p.group.position.x = p.baseX * xScale;
+          p.group.position.y = p.baseY + Math.sin(elapsed * 0.9 + idx * 1.4) * 0.065;
 
-          // Fade in smoothly in distance, stay crisp near z=0..2, sweep away past z=3.2..6.5
-          const fadeIn = smoothstep(-22, -6.5, z);
-          const fadeOut = 1 - smoothstep(2.6, 5.8, z);
-          const alpha = clamp01(fadeIn * fadeOut);
+          const fadeIn = smoothstep(-20.5, -6.5, z);
+          const fadeOut = 1 - smoothstep(2.4, 5.4, z);
+          const alpha = clamp01(fadeIn * fadeOut * windowAlpha);
+          p.group.visible = alpha > 0.004;
           p.mat.opacity = alpha;
-          const sideMats = p.mesh.material as THREE.MeshStandardMaterial[];
-          sideMats[0].opacity = alpha;
+          p.sideMat.opacity = alpha;
+          p.shadowMat.opacity = alpha * 0.68;
 
-          // Gentle tilt that straightens slightly as it reaches hero focus
           const focusProximity = 1 - clamp01(Math.abs(z - 1.0) / 8);
-          p.mesh.rotation.y = p.baseRotY * (1 - focusProximity * 0.35) + pointer.x * 0.08;
-          p.mesh.rotation.z = p.baseRotZ * (1 - focusProximity * 0.25);
+          p.group.rotation.y = p.baseRotY * (1 - focusProximity * 0.35) + pointer.x * 0.08;
+          p.group.rotation.z = p.baseRotZ * (1 - focusProximity * 0.25);
         });
       }
 
-      // 4. ACT 3+ — 3D GRADUATION CENTERPIECE (MORTARBOARD + INTERLOCKING RINGS)
-      const emergeT = smoothstep(0.62, 0.98, sp);
+      // 4. ACT 3+ — 3D ORIGAMI PAPER PLANE FLIGHT (Emerges after "Và giờ đây..." & guides down right side)
+      const emergeT = smoothstep(0.91, 1.0, sp);
       const saveT = smooth.saveDateProgress;
       const restT = smooth.restProgress;
 
-      const emblemOpacity = clamp01(emergeT + smoothstep(0.0, 0.2, saveT));
-      emblemGroup.visible = emblemOpacity > 0.01;
+      const planeOpacity = clamp01(emergeT * 0.65 + smoothstep(0.0, 0.24, saveT));
+      const planeVisible = planeOpacity > 0.01;
+      planeGroup.visible = planeVisible;
+      trailMesh.visible = planeVisible;
+      trailLine.visible = planeVisible;
 
-      if (emblemGroup.visible) {
-        goldMat.opacity = emblemOpacity;
-        roseGoldMat.opacity = emblemOpacity;
-        obsidianCapMat.opacity = emblemOpacity;
+      if (planeVisible) {
+        wingsObj.mat.opacity = planeOpacity;
+        keelObj.mat.opacity = planeOpacity;
+        planeGoldTrimMat.opacity = planeOpacity * 0.9;
+        planeNavyCreaseMat.opacity = planeOpacity * 0.55;
+        trailMat.opacity = planeOpacity * 0.65;
+        trailLineMat.opacity = planeOpacity * 0.52;
 
-        // Position choreography:
-        // - During late story tunnel: emerges from z = -9 toward center
-        // - During Save the Date (saveT 0..0.55): hero centered in upper third (x=0, y=1.08, z=1.1)
-        // - Transitioning to Quote & rest (saveT 0.55..1.0): glides gracefully to upper-right corner!
-        const toCorner = smoothstep(0.5, 1.0, saveT);
-        const cornerX = isMobile ? 0.95 : 2.55;
-        const cornerY = isMobile ? 1.55 : 1.12;
-        const cornerZ = isMobile ? -1.4 : -0.35;
+        // Map scroll progression smoothly along the 3D flight spline u in [0.02..0.98]
+        // 0.02..0.33: swoops from left into center above 16 · 01 · 2027
+        // 0.33..0.52: glides rightward toward Quote
+        // 0.52..0.98: gently leads down the right margin through Timeline -> Venue -> RSVP
+        const u = clamp01(
+          0.02 + emergeT * 0.14 + smoothstep(0.0, 0.45, saveT) * 0.17 + smoothstep(0.45, 1.0, saveT) * 0.2 + restT * 0.45
+        );
 
-        const heroY = isMobile ? 1.12 : 1.08;
-        const heroZ = isMobile ? -0.4 : 0.95;
+        const xFactor = isMobile ? 0.42 : 1.0;
+        const evalFlightPos = (tVal: number, out: THREE.Vector3) => {
+          flightSpline.getPoint(clamp01(tVal), out);
+          out.x *= xFactor;
+          // Gentle warm breeze float
+          out.y += Math.sin(elapsed * 1.45 + tVal * 6.0) * 0.065;
+          return out;
+        };
 
-        const emergeZ = lerp(-8.5, heroZ, emergeT);
-        const posX = lerp(0, cornerX, toCorner);
-        const posY = lerp(lerp(-0.2, heroY, emergeT), cornerY, toCorner) + Math.sin(elapsed * 1.15) * 0.08;
-        const posZ = lerp(emergeZ, cornerZ, toCorner);
+        evalFlightPos(u, tmpPos);
+        evalFlightPos(Math.min(0.999, u + 0.018), tmpNext);
+        evalFlightPos(Math.max(0.001, u - 0.018), tmpPrev);
 
-        emblemGroup.position.set(posX, posY, posZ);
+        planeGroup.position.copy(tmpPos);
+        planeGroup.lookAt(tmpNext);
 
-        const baseScale = isMobile ? 0.72 : 1.0;
-        const scaleVal = lerp(0.45, baseScale, emergeT) * lerp(1.0, 0.76, toCorner);
-        emblemGroup.scale.setScalar(scaleVal);
+        // Realistic aerodynamic banking roll proportional to horizontal turn curvature + gentle breeze sway
+        const curvatureX = tmpNext.x - 2 * tmpPos.x + tmpPrev.x;
+        const bankRoll = clamp01(Math.abs(curvatureX) * 18) * Math.sign(curvatureX) * -0.45;
+        planeModel.rotation.z = bankRoll + Math.sin(elapsed * 1.2) * 0.075;
+        planeModel.rotation.x = Math.cos(elapsed * 1.1) * 0.035;
 
-        // Smooth sculptural rotation driven by time + scroll
-        outerRing.rotation.y = elapsed * 0.42 + saveT * 2.2 + restT * 3.4;
-        outerRing.rotation.x = Math.PI * 0.22 + Math.sin(elapsed * 0.5) * 0.14;
+        const scaleBase = isMobile ? 0.54 : 0.72;
+        const heroScaleBoost = 1 + (1 - smoothstep(0.45, 0.9, saveT)) * 0.16;
+        planeGroup.scale.setScalar(scaleBase * heroScaleBoost);
 
-        innerRing.rotation.y = -elapsed * 0.34 - saveT * 1.8;
-        innerRing.rotation.z = 0.35 + Math.cos(elapsed * 0.45) * 0.18;
+        // Update trailing ribbon & dotted antique-gold flight arc behind the plane
+        const trailSpan = 0.22;
+        const posAttr = trailGeo.attributes.position as THREE.BufferAttribute;
+        const colAttr = trailGeo.attributes.color as THREE.BufferAttribute;
+        const lineAttr = trailLineGeo.attributes.position as THREE.BufferAttribute;
 
-        capGroup.rotation.y = elapsed * 0.36 + saveT * 1.6 + restT * 2.2;
-        capGroup.rotation.x = 0.18 + Math.sin(elapsed * 0.7) * 0.07;
-        capGroup.rotation.z = Math.cos(elapsed * 0.6) * 0.06;
+        for (let i = 0; i < TRAIL_SAMPLES; i++) {
+          const frac = i / (TRAIL_SAMPLES - 1); // 0 = oldest tail, 1 = right behind plane
+          const sampleU = Math.max(0.001, u - (1 - frac) * trailSpan);
+          const nextSampleU = Math.min(0.999, sampleU + 0.006);
 
-        // Tassel gentle pendulum sway
-        tasselPivot.rotation.z = Math.sin(elapsed * 1.8) * 0.06;
+          evalFlightPos(sampleU, tmpPos);
+          evalFlightPos(nextSampleU, tmpNext);
 
-        // Specular glint flares most brightly at Save the Date moment
-        const glintPulse = 0.65 + 0.35 * Math.sin(elapsed * 2.3);
-        emblemFlareMat.opacity = emblemOpacity * (0.45 + 0.55 * (1 - toCorner)) * glintPulse;
+          // Offset slightly behind the plane's center so trail starts cleanly at tail
+          tmpTan.subVectors(tmpNext, tmpPos).normalize();
+          if (i === TRAIL_SAMPLES - 1) {
+            tmpPos.addScaledVector(tmpTan, -0.58 * scaleBase);
+          }
+
+          tmpSide.crossVectors(tmpTan, worldUp);
+          if (tmpSide.lengthSq() < 0.0001) {
+            tmpSide.set(1, 0, 0);
+          } else {
+            tmpSide.normalize();
+          }
+
+          const halfRibbonW = 0.048 * Math.pow(frac, 1.3) * (isMobile ? 0.75 : 1.0);
+          const vIdx = i * 2;
+          posAttr.setXYZ(
+            vIdx,
+            tmpPos.x - tmpSide.x * halfRibbonW,
+            tmpPos.y - tmpSide.y * halfRibbonW,
+            tmpPos.z - tmpSide.z * halfRibbonW
+          );
+          posAttr.setXYZ(
+            vIdx + 1,
+            tmpPos.x + tmpSide.x * halfRibbonW,
+            tmpPos.y + tmpSide.y * halfRibbonW,
+            tmpPos.z + tmpSide.z * halfRibbonW
+          );
+
+          // Soft white-to-warm-champagne gradient tapering smoothly to transparent at tail
+          const alpha = Math.pow(frac, 1.8) * 0.75;
+          const r = lerp(1.0, 0.94, frac);
+          const g = lerp(1.0, 0.85, frac);
+          const b = lerp(1.0, 0.64, frac);
+          colAttr.setXYZW(vIdx, r, g, b, alpha);
+          colAttr.setXYZW(vIdx + 1, r, g, b, alpha);
+
+          lineAttr.setXYZ(i, tmpPos.x, tmpPos.y, tmpPos.z);
+        }
+
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        lineAttr.needsUpdate = true;
+        trailLine.computeLineDistances();
       }
 
       renderer.render(scene, camera);
@@ -804,6 +1147,32 @@ export const SceneCanvas: React.FC<SceneCanvasProps> = ({ phasesRef }) => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', onResize);
+
+      // Dispose GPU geometries, materials, and textures cleanly to prevent leaks
+      const disposedTextures = new Set<THREE.Texture>();
+      const disposeMaterial = (mat: THREE.Material) => {
+        for (const value of Object.values(mat)) {
+          if (value instanceof THREE.Texture && !disposedTextures.has(value)) {
+            disposedTextures.add(value);
+            value.dispose();
+          }
+        }
+        mat.dispose();
+      };
+
+      scene.traverse((obj) => {
+        if ('geometry' in obj && obj.geometry instanceof THREE.BufferGeometry) {
+          obj.geometry.dispose();
+        }
+        if ('material' in obj && obj.material) {
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach(disposeMaterial);
+          } else if (obj.material instanceof THREE.Material) {
+            disposeMaterial(obj.material);
+          }
+        }
+      });
+
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
