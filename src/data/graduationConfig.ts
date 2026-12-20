@@ -45,7 +45,7 @@ export const GRADUATION_CONFIG = {
   mapsUrl:
     'https://maps.google.com/?q=HUTECH+Thu+Duc+Campus+Khu+Cong+nghe+cao+Xa+lo+Ha+Noi+Tang+Nhon+Phu+TPHCM',
   /** Đặt file MP3 (vd: Thanh Xuân - Da LAB Piano cover) tại public/music.mp3 */
-  musicUrl: '/music.mp3',
+  musicUrl: './music.mp3',
 
   quote:
     '“Hành trình bốn năm thật đẹp không chỉ bởi khoảnh khắc chạm tay vào tấm bằng, mà vì có những người thương yêu đã luôn đồng hành.”',
