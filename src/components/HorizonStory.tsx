@@ -129,21 +129,29 @@ export const HorizonStory = forwardRef<HorizonStoryHandles>((_, ref) => {
           />
         ))}
 
-        {LIFE_STAGES.map((stage) => (
-          <div
-            key={stage.src}
-            className="horizon-stage"
-            style={
-              {
-                left: `${stage.leftPct}%`,
-                height: `${stage.heightPct}%`,
-                bottom: `${stage.bottomPct}%`,
-                aspectRatio: String(stage.aspect),
-                '--stage-mask': `url(${stage.src})`,
-              } as CSSProperties
-            }
-          />
-        ))}
+        {LIFE_STAGES.map((stage) => {
+          const resolvedUrl =
+            typeof document !== 'undefined'
+              ? new URL(stage.src, document.baseURI).href
+              : stage.src;
+          const maskValue = `url("${resolvedUrl}")`;
+          return (
+            <div
+              key={stage.src}
+              className="horizon-stage"
+              style={
+                {
+                  left: `${stage.leftPct}%`,
+                  height: `${stage.heightPct}%`,
+                  bottom: `${stage.bottomPct}%`,
+                  aspectRatio: String(stage.aspect),
+                  WebkitMaskImage: maskValue,
+                  maskImage: maskValue,
+                } as CSSProperties
+              }
+            />
+          );
+        })}
       </div>
     </div>
   );

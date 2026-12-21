@@ -114,11 +114,9 @@ body {
   transform: translateX(-50%);
   background-color: var(--horizon-tint, #4472a2);
   opacity: 0.24;
-  -webkit-mask-image: var(--stage-mask);
   -webkit-mask-size: contain;
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-position: center bottom;
-  mask-image: var(--stage-mask);
   mask-size: contain;
   mask-repeat: no-repeat;
   mask-position: center bottom;
